@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b0f16">
 <link rel="icon" href="data:,">
 <title>2U 伺服器 · 手勢 3D 展示</title>
-<link rel="stylesheet" href="./styles.8e5fe162.css">
+<link rel="stylesheet" href="./styles.9c13b95c.css">
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
@@ -18,15 +18,19 @@
 <header>
   <div class="title"><h1 id="docTitle">2U 機架式伺服器</h1><p><span id="deviceName">手勢互動 3D 爆炸圖展示</span> <span id="deviceCode" class="asm-only"></span></p></div>
   <div class="header-actions">
-    <button id="btnSound" class="iconbtn" type="button" title="開啟音效">🔊 開啟音效</button>
     <a id="btnAR" class="iconbtn" title="AR">AR</a>
-    <button id="btnMode" class="iconbtn" type="button" title="鏡頭模式" hidden>🎥 鏡頭模式</button>
-    <button id="btnFlip" class="iconbtn" type="button" title="切換鏡頭" hidden>🔄 切換鏡頭</button>
-    <button id="btnReshoot" class="iconbtn" type="button" title="重拍背景" hidden>📷 重拍背景</button>
     <button id="btnHelp" class="iconbtn" title="操作說明">?</button>
-    <button id="btnScan" class="iconbtn asm-only" type="button" title="掃描設備">掃描</button>
-    <button id="btnResetAsm" class="iconbtn asm-only" type="button" title="重設進度">重設</button>
-    <a id="btnCard" class="iconbtn track-only" href="track/card.html" target="_blank" rel="noopener" title="列印卡片">列印卡片</a>
+    <button id="btnMore" class="iconbtn" type="button" title="更多功能" aria-label="更多功能" aria-haspopup="true" aria-expanded="false" aria-controls="moreMenu">⋯</button>
+    <div id="moreMenu" role="menu" aria-label="更多功能">
+      <p id="camHint"></p>
+      <button id="btnSound" class="iconbtn" type="button" title="開啟音效">🔊 開啟音效</button>
+      <button id="btnMode" class="iconbtn" type="button" title="鏡頭模式" hidden>🎥 鏡頭模式</button>
+      <button id="btnFlip" class="iconbtn" type="button" title="切換鏡頭" hidden>🔄 切換鏡頭</button>
+      <button id="btnReshoot" class="iconbtn" type="button" title="重拍背景" hidden>📷 重拍背景</button>
+      <button id="btnScan" class="iconbtn asm-only" type="button" title="掃描設備">掃描</button>
+      <button id="btnResetAsm" class="iconbtn asm-only" type="button" title="重設進度">重設</button>
+      <a id="btnCard" class="iconbtn track-only" href="track/card.html" target="_blank" rel="noopener" title="列印卡片">列印卡片</a>
+    </div>
   </div>
 </header>
 <nav id="modeTabs" role="tablist" aria-label="模式">
@@ -44,7 +48,6 @@
   </span>
   <span id="gtxt">準備中…</span>
 </div>
-<p id="camHint"></p>
 <div id="modeSheet" role="menu">
   <button type="button" data-mode="single" role="menuitem">前鏡頭手勢</button>
   <button type="button" data-mode="dual" role="menuitem">雙鏡頭（前控制、後背景）</button>
@@ -221,6 +224,6 @@
   </div>
 </div>
 
-<script type="module" src="./app.8e5fe162.js" data-asset="app"></script>
+<script type="module" src="./app.9c13b95c.js" data-asset="app"></script>
 </body>
 </html>

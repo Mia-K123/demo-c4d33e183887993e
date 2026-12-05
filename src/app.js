@@ -1064,6 +1064,17 @@ function updateCamUI() {
 
 function closeModeSheet() { modeSheet?.classList.remove('show'); }
 
+// 「⋯ 更多」：手機上把次要按鈕收進選單（桌機寬度直接排在列上）
+const moreBtn = $('#btnMore'), moreMenu = $('#moreMenu');
+function setMoreMenu(open) {
+  moreMenu?.classList.toggle('show', !!open);
+  moreBtn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (!open) closeModeSheet();
+}
+moreBtn?.addEventListener('click', (e) => { e.stopPropagation(); setMoreMenu(!moreMenu.classList.contains('show')); });
+moreMenu?.addEventListener('click', (e) => { if (!e.target.closest('#btnMode')) setTimeout(() => setMoreMenu(false), 0); else e.stopPropagation(); });
+document.addEventListener('click', (e) => { if (!e.target.closest?.('#moreMenu, #modeSheet')) setMoreMenu(false); });
+
 async function refreshVideoInputs() {
   try {
     const list = await navigator.mediaDevices.enumerateDevices();
