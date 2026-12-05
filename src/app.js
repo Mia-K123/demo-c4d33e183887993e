@@ -6,6 +6,7 @@ import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import { createGestureMachine, classifyPose } from './gestures.mjs';
 import { createAssembly } from './assembly-mode.js';
 import { createArMenu } from './ar-menu.mjs';
+import { createStardust } from './stardust.mjs';
 
 const $ = (s) => document.querySelector(s);
 const ASSET_VER = (typeof __ASSET_VER__ !== 'undefined' && __ASSET_VER__) ? String(__ASSET_VER__) : 'dev';
@@ -37,6 +38,7 @@ function errText(e) {
 }
 const ua = navigator.userAgent || '';
 // iPhone UA contains "like Mac OS X" and maxTouchPoints>1 — do NOT treat that as iPad.
+const bootQs0 = new URLSearchParams(location.search);
 const isIPhone = /iPhone|iPod/.test(ua);
 const isIPadOS = /iPad/.test(ua)
   || (!isIPhone && (navigator.platform === 'MacIntel' || /Macintosh/.test(ua)) && (navigator.maxTouchPoints || 0) > 1);
@@ -81,6 +83,20 @@ grd.addColorStop(0, 'rgba(0,0,0,0.55)'); grd.addColorStop(1, 'rgba(0,0,0,0)'); g
 const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
 shadow.rotation.x = -Math.PI / 2; pivot.add(shadow);
 
+// 星空效果（⋯ 選單可開關；系統「減少動態效果」時保持靜止、不播光流）
+const STARS_KEY = 'gesture-demo-stars';
+const stardust = createStardust({ scene, pivot, isTouch, pixelRatio: renderer.getPixelRatio() * 3 });
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+stardust.setReducedMotion(reduceMotion.matches);
+reduceMotion.addEventListener?.('change', (e) => stardust.setReducedMotion(e.matches));
+function setStars(on, { save = true } = {}) {
+  stardust.setEnabled(on);
+  document.body.classList.toggle('stars', !!on);
+  const b = $('#btnStars'); if (b) { b.textContent = on ? '✨ 星空效果：開' : '✨ 星空效果：關'; b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+  if (save) try { localStorage.setItem(STARS_KEY, on ? '1' : '0'); } catch {}
+}
+state.stardust = stardust;
+
 const parts = []; const groups = {}; const frameInfo = { r0: 1, r1: 1, c0: 0.3, c1: 0.5 };
 const ORDER = { cover: 0, pcie: 0.06, cpu: 0.12, fan: 0.1, ram: 0.18, psu: 0.08, bezel: 0.04, drive: 0.1, board: 0.22, chassis: 0.22 };
 const S = 4; // 放大倍率：模型 0.43 m → 約 1.7 單位
@@ -117,6 +133,19 @@ async function loadModel() {
     const eb = new THREE.Box3().setFromObject(root);
     frameInfo['r' + t] = eb.getBoundingSphere(new THREE.Sphere()).radius; frameInfo['c' + t] = eb.getCenter(new THREE.Vector3()).y;
   }
+  // 光流路徑：每個零件收合 → 展開時的中心（pivot 座標）
+  pivot.updateMatrixWorld(true);
+  const tracks = parts.map(() => ({ from: new THREE.Vector3(), to: new THREE.Vector3(), size: 0.1 }));
+  for (const t of [0, 1]) {
+    setExplodePositions(t); root.updateMatrixWorld(true);
+    parts.forEach((p, i) => {
+      const pb = new THREE.Box3().setFromObject(p.obj); if (pb.isEmpty()) return;
+      pivot.worldToLocal(pb.getCenter(t ? tracks[i].to : tracks[i].from));
+      if (!t) tracks[i].size = pb.getSize(new THREE.Vector3()).length();
+    });
+  }
+  stardust.setTracks(tracks);
+  stardust.setBox((box.max.x - box.min.x) * 0.75, Math.max(0.8, frameInfo.r1 * 0.9), (box.max.z - box.min.z) * 0.85);
   setExplodePositions(0);
 }
 
@@ -234,6 +263,8 @@ function frame(now, xrFrame) {
     snd.sfx.impactAt = performance.now();
   }
   if (punch > 0) { punch = Math.max(0, punch - dt * 5.5); if (punch < 0.03) punch = 0; state.punch = punch; }
+  stardust.setCamera(!!state.camOn);
+  stardust.tick(dt, { explode: ease(state.explode), mode: state.appMode || 'demo', hidden: renderer.xr.isPresenting || !!state.trackSim || !!assembly?.state.active });
   applyPunch(now);
   renderer.render(scene, camera);
 }
@@ -501,11 +532,13 @@ function setTarget(v) {
   const label = v ? '收合' : '展開';
   $('#btnToggle').textContent = label; $('#btnToggle').classList.toggle('on', !!v);
   const b = $('#btnARToggle'); if (b) { b.textContent = label; b.classList.toggle('on', !!v); }
-  if (changed) { if (v) onExplodeAudio(); else onCollapseAudio(); }
+  if (changed) { if (v) onExplodeAudio(); else onCollapseAudio(); stardust.burst(); }
 }
 $('#btnToggle').onclick = () => setTarget(state.target ? 0 : 1);
 $('#btnReset').onclick = () => { state.tYaw = YAW0; state.tPitch = PITCH0; state.tZoom = 1; state.tPanX = 0; state.tPanY = 0; setTarget(0); };
 $('#btnHelp').onclick = () => $('#help').classList.toggle('show');
+$('#btnStars')?.addEventListener('click', () => setStars(!stardust.state.enabled));
+{ let v = '1'; try { v = localStorage.getItem(STARS_KEY) ?? '1'; } catch {} setStars(v !== '0' && bootQs0.get('stars') !== '0', { save: false }); }
 $('#help').onclick = () => $('#help').classList.remove('show');
 const clampP = (p) => Math.max(-0.15, Math.min(1.35, p));
 const clampZ = (z) => Math.max(0.55, Math.min(2.6, z));

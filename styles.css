@@ -382,3 +382,8 @@
     header .title h1 { font-size: 20px; }
     #pip { width: 160px; height: 120px; }
   }
+
+  /* 星空效果：沒開相機時改成深紫夜空背景 */
+  body.stars:not(.cam) { background: radial-gradient(120% 80% at 50% 35%, #2b2050 0%, #140f2a 48%, #05040b 100%); }
+  #btnStars { height: var(--btn-h-sm); font-size: var(--btn-font-sm); font-weight: 700; width: auto; padding: var(--btn-pad-sm); white-space: nowrap; }
+  #btnStars[aria-pressed="false"] { opacity: .7; }
