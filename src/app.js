@@ -45,6 +45,7 @@ const isAndroid = /Android/.test(ua);
 const isTouch = matchMedia('(pointer: coarse)').matches || isIOS || isAndroid || (navigator.maxTouchPoints || 0) > 1;
 const PORTRAIT0 = innerHeight > innerWidth; const YAW0 = PORTRAIT0 ? -0.42 : -0.66, PITCH0 = PORTRAIT0 ? 0.5 : 0.36;
 const state = { explode: 0, target: 0, yaw: YAW0, pitch: PITCH0, zoom: 1, tYaw: YAW0, tPitch: PITCH0, tZoom: 1,
+  panX: 0, panY: 0, tPanX: 0, tPanY: 0, viewW: 4, viewH: 4,
   facing: 'user', stream: null, hand: null, gesture: '', camOn: false };
 window.__demo = state;
 state.isIOS = isIOS; state.isIPadOS = isIPadOS; state.isIPhone = isIPhone; state.isTouch = isTouch;
@@ -209,10 +210,16 @@ function frame(now, xrFrame) {
     for (const gr of Object.values(groups)) if (gr.el) gr.el.style.opacity = 0;
   } else {
     pivot.rotation.y = state.yaw;
+    // 張開手掌移動：平移模型（只在展示模式）
+    const panOn = (state.appMode || 'demo') === 'demo';
+    state.panX += ((panOn ? state.tPanX : 0) - state.panX) * rotK;
+    state.panY += ((panOn ? state.tPanY : 0) - state.panY) * rotK;
+    pivot.position.set(state.panX, state.panY, 0);
     const fovV = THREE.MathUtils.degToRad(camera.fov / 2), fovH = Math.atan(Math.tan(fovV) * camera.aspect);
     const e = ease(assembly?.state.active ? 0 : state.explode), portrait = camera.aspect < 1;
     const rad = frameInfo.r0 + (frameInfo.r1 - frameInfo.r0) * e, cy = frameInfo.c0 + (frameInfo.c1 - frameInfo.c0) * e;
     const dist = rad / Math.sin(Math.min(fovV, fovH)) * (portrait ? 1.0 - 0.2 * e : 0.88) / state.zoom;
+    state.viewW = 2 * dist * Math.tan(fovH); state.viewH = 2 * dist * Math.tan(fovV); state.panLimit = rad * 1.1;
     camera.position.set(0, cy + Math.sin(state.pitch) * dist, Math.cos(state.pitch) * dist);
     camera.lookAt(0, cy - rad * (portrait ? 0.06 : 0.04), 0);
     if (!assembly?.state.active) updateLabels();
@@ -497,7 +504,7 @@ function setTarget(v) {
   if (changed) { if (v) onExplodeAudio(); else onCollapseAudio(); }
 }
 $('#btnToggle').onclick = () => setTarget(state.target ? 0 : 1);
-$('#btnReset').onclick = () => { state.tYaw = YAW0; state.tPitch = PITCH0; state.tZoom = 1; setTarget(0); };
+$('#btnReset').onclick = () => { state.tYaw = YAW0; state.tPitch = PITCH0; state.tZoom = 1; state.tPanX = 0; state.tPanY = 0; setTarget(0); };
 $('#btnHelp').onclick = () => $('#help').classList.toggle('show');
 $('#help').onclick = () => $('#help').classList.remove('show');
 const clampP = (p) => Math.max(-0.15, Math.min(1.35, p));
@@ -1925,6 +1932,12 @@ function detect(now) {
     zoom: state.tZoom, clampZ,
   });
   if (r.status === 'pinch') state.tZoom = r.zoom;
+  if ((r.dPanX || r.dPanY) && state.appMode === 'demo') {
+    // 限制在畫面內：最多移到畫面寬／高約 1/3 處
+    const limX = Math.min(state.panLimit || 1.5, state.viewW * 0.33), limY = Math.min(state.panLimit || 1.5, state.viewH * 0.28);
+    state.tPanX = Math.max(-limX, Math.min(limX, state.tPanX + r.dPanX * state.viewW));
+    state.tPanY = Math.max(-limY, Math.min(limY, state.tPanY - r.dPanY * state.viewH));
+  }
   if (state.appMode === 'assembly') {
     if (r.triggered === 'explode') assembly?.next();
     else if (r.triggered === 'collapse') assembly?.prev();
@@ -1937,6 +1950,8 @@ function detect(now) {
   updateChargeUI(r);
   setStatus(r.status);
   state.gLast = r;
+  // 測試用：最近 300 次偵測的狀態序列（確認展開前一定先經過「停住累積」）
+  (state.gHist ||= []).push([r.status, r.triggered || '', +(r.charge || 0).toFixed(2), Date.now()]); if (state.gHist.length > 300) state.gHist.shift();
   state.gSpeed = r.speed;
   state.gCharge = r.charge;
   state.gHold = r.hold;
@@ -1948,12 +1963,13 @@ function gestureLegend() {
   const asm = state.appMode === 'assembly';
   return {
     none: ['✋', '請把手放進畫面'],
-    open: ['🖐️', asm ? '張開手掌：下一步' : '張開手掌：展開'],
-    fist: ['✊', asm ? '握拳：上一步' : '握拳：收合'],
+    open: ['🖐️', asm ? '張開手掌停住：下一步' : '張開手掌移動＝移動・停住＝展開'],
+    fist: ['✊', asm ? '握拳停住：上一步' : '握拳停住：收合'],
+    pan: ['🖐️', asm ? '手停住才會切換步驟' : '移動模型中（停住約 0.5 秒＝展開）'],
     index: ['☝️', '只伸食指並移動：旋轉'],
     pinch: ['🤏', '捏合：縮放'],
-    chargeOpen: ['🖐️', asm ? '下一步' : '展開'],
-    chargeFist: ['✊', asm ? '上一步' : '收合'],
+    chargeOpen: ['🖐️', asm ? '停住…下一步' : '停住…展開'],
+    chargeFist: ['✊', asm ? '停住…上一步' : '停住…收合'],
     nocam: ['👆', asm ? '觸控：拖曳旋轉、雙指縮放、左右滑切步驟' : '觸控模式：拖曳旋轉・雙指縮放・點兩下展開'],
   };
 }

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b0f16">
 <link rel="icon" href="data:,">
 <title>2U 伺服器 · 手勢 3D 展示</title>
-<link rel="stylesheet" href="./styles.9c13b95c.css">
+<link rel="stylesheet" href="./styles.8040f752.css">
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
@@ -59,10 +59,11 @@
 <div id="help">
   <h3>操作方式</h3>
   <table>
-    <tr class="legend-demo"><td>🖐️</td><td><b>張開手掌</b>（約 0.3 秒）：零件分層展開</td></tr>
-    <tr class="legend-demo"><td>✊</td><td><b>握拳</b>（約 0.3 秒）：收合回伺服器</td></tr>
-    <tr class="legend-asm" hidden><td>🖐️</td><td><b>張開手掌</b>（約 0.3 秒）：下一步</td></tr>
-    <tr class="legend-asm" hidden><td>✊</td><td><b>握拳</b>（約 0.3 秒）：上一步</td></tr>
+    <tr class="legend-demo"><td>🖐️</td><td><b>張開手掌移動</b>：模型跟著手移動</td></tr>
+    <tr class="legend-demo"><td>✋</td><td><b>張開手掌停住</b>（約 0.5 秒，看進度環）：零件分層展開；手一動就取消</td></tr>
+    <tr class="legend-demo"><td>✊</td><td><b>握拳停住</b>（約 0.5 秒）：收合回伺服器</td></tr>
+    <tr class="legend-asm" hidden><td>🖐️</td><td><b>張開手掌停住</b>（約 0.5 秒）：下一步</td></tr>
+    <tr class="legend-asm" hidden><td>✊</td><td><b>握拳停住</b>（約 0.5 秒）：上一步</td></tr>
     <tr><td>☝️</td><td><b>只伸食指並左右／上下移動</b>：旋轉模型</td></tr>
     <tr><td>🤏</td><td><b>拇指＋食指捏合</b>：張開放大、捏緊縮小</td></tr>
     <tr><td>👆</td><td><b>沒有相機時</b>：單指拖曳旋轉、雙指縮放、點兩下展開／收合</td></tr>
@@ -77,7 +78,7 @@
   <div class="card">
     <div style="font-size:40px">🖐️</div>
     <h2>用手勢拆解伺服器</h2>
-    <p>手機預設會開雙鏡頭：前置控制手勢，後置當真實背景。張開手掌展開、握拳收合、只伸食指左右移動旋轉、捏合縮放。上方可切換展示／組裝模式。</p>
+    <p>張開手掌移動＝移動模型，手掌停住約 0.5 秒＝展開，握拳停住＝收合；只伸食指移動＝旋轉，捏合＝縮放。手機預設會開雙鏡頭（前置控制、後置當背景）。</p>
     <button id="startCam" class="btn primary">開啟相機，用手勢玩</button>
     <button id="startDual" class="btn">雙鏡頭：前控制、後背景</button>
     <button id="startTouch" class="btn">不用相機，用手指操作</button>
@@ -224,6 +225,6 @@
   </div>
 </div>
 
-<script type="module" src="./app.9c13b95c.js" data-asset="app"></script>
+<script type="module" src="./app.8040f752.js" data-asset="app"></script>
 </body>
 </html>
