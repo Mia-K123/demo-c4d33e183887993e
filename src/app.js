@@ -239,7 +239,7 @@ function frame(now, xrFrame) {
     for (const gr of Object.values(groups)) if (gr.el) gr.el.style.opacity = 0;
   } else {
     pivot.rotation.y = state.yaw;
-    // 張開手掌移動：平移模型（只在展示模式）
+    // 握拳移動：平移模型（只在展示模式）
     const panOn = (state.appMode || 'demo') === 'demo';
     state.panX += ((panOn ? state.tPanX : 0) - state.panX) * rotK;
     state.panY += ((panOn ? state.tPanY : 0) - state.panY) * rotK;
@@ -1996,9 +1996,10 @@ function gestureLegend() {
   const asm = state.appMode === 'assembly';
   return {
     none: ['✋', '請把手放進畫面'],
-    open: ['🖐️', asm ? '張開手掌停住：下一步' : '張開手掌移動＝移動・停住＝展開'],
-    fist: ['✊', asm ? '握拳停住：上一步' : '握拳停住：收合'],
-    pan: ['🖐️', asm ? '手停住才會切換步驟' : '移動模型中（停住約 0.5 秒＝展開）'],
+    open: ['🖐️', asm ? '張開手掌停住：下一步' : '張開手掌左右移＝旋轉・停住＝展開'],
+    fist: ['✊', asm ? '握拳停住：上一步' : '握拳移動＝移動模型・停住＝收合'],
+    pan: ['✊', asm ? '手停住才會切換步驟' : '移動模型中（握拳停住約 0.5 秒＝收合）'],
+    rotate: ['🖐️', asm ? '旋轉中（手停住才會切換步驟）' : '旋轉中（手掌停住約 0.5 秒＝展開）'],
     index: ['☝️', '只伸食指並移動：旋轉'],
     pinch: ['🤏', '捏合：縮放'],
     chargeOpen: ['🖐️', asm ? '停住…下一步' : '停住…展開'],

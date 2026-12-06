@@ -265,7 +265,7 @@ const fail = (n, m) => { results.push({ n, ok: false, m }); console.error('FAIL'
 
 // ==== 移動與展開不衝突 ====
 const tsec = (e) => ((e.now - 1000) / 1000).toFixed(2);
-// (a) 張開手掌一直移動：模型跟著移動，絕不展開
+// (a) 張開手掌一直移動：模型跟著轉，絕不展開、也不平移
 {
   const r = run([
     { pose: 'open', x: (i, n) => 0.25 + 0.5 * (i / n), y: (i, n) => 0.7 - 0.1 * Math.sin(i / 6), frames: 60 },
@@ -275,16 +275,41 @@ const tsec = (e) => ((e.now - 1000) / 1000).toFixed(2);
   if (exp.length) fail('moving-palm-never-explodes', JSON.stringify(r.events));
   else pass('moving-palm-never-explodes', `maxCharge=${r.maxCharge.toFixed(2)}`);
   const first = run([{ pose: 'open', x: (i, n) => 0.25 + 0.5 * (i / n), y: 0.7, frames: 60 }]);
-  if (!(first.panX > 0.35)) fail('moving-palm-pans', `panX=${first.panX.toFixed(3)}`);
-  else pass('moving-palm-pans', `panX=${first.panX.toFixed(3)}（手移 0.50）`);
-  if (!r.statuses.includes('pan')) fail('moving-palm-status-pan', r.statuses.slice(0, 20).join(','));
-  else pass('moving-palm-status-pan');
+  if (!(first.yaw > 1)) fail('moving-palm-rotates', `yaw=${first.yaw.toFixed(3)}`);
+  else pass('moving-palm-rotates', `yaw=${first.yaw.toFixed(3)} rad（手移 0.50）`);
+  if (Math.hypot(first.panX, first.panY) > 1e-6) fail('moving-palm-no-pan', `pan=${first.panX},${first.panY}`);
+  else pass('moving-palm-no-pan');
+  if (!r.statuses.includes('rotate')) fail('moving-palm-status-rotate', r.statuses.slice(0, 20).join(','));
+  else pass('moving-palm-status-rotate');
+}
+// 方向：以使用者在鏡像預覽看到的方向為準。手往畫面左＝yaw 變小（模型往左轉），往右＝變大。
+{
+  const L = (pose, mirrored, x0, x1, y0 = 0.7, y1 = 0.7) =>
+    run([{ pose, x: x0, y: y0, frames: 6 }, { pose, x: (i, n) => x0 + (x1 - x0) * (i / n), y: (i, n) => y0 + (y1 - y0) * (i / n), frames: 30 }], { mirrored });
+  // 前鏡頭（鏡像）：使用者手往畫面左＝原始影像 x 變大
+  const fl = L('open', true, 0.3, 0.7), fr = L('open', true, 0.7, 0.3);
+  if (!(fl.yaw < -0.5 && fr.yaw > 0.5)) fail('palm-dir-front', `左 yaw=${fl.yaw.toFixed(2)} 右 yaw=${fr.yaw.toFixed(2)}`);
+  else pass('palm-dir-front', `畫面左 yaw=${fl.yaw.toFixed(2)}、畫面右 yaw=${fr.yaw.toFixed(2)}`);
+  // 後鏡頭（不鏡像）：手往畫面左＝原始 x 變小
+  const rl = L('open', false, 0.7, 0.3);
+  if (!(rl.yaw < -0.5)) fail('palm-dir-rear', `yaw=${rl.yaw.toFixed(2)}`);
+  else pass('palm-dir-rear', `畫面左 yaw=${rl.yaw.toFixed(2)}`);
+  // 食指旋轉方向一致
+  const il = L('index', true, 0.3, 0.7);
+  if (!(il.yaw < -0.5)) fail('index-dir-front', `yaw=${il.yaw.toFixed(2)}`);
+  else pass('index-dir-front', `食指畫面左 yaw=${il.yaw.toFixed(2)}`);
+  // 上下：和食指、觸控一致（手往上＝pitch 變小）
+  const pu = L('open', true, 0.5, 0.5, 0.75, 0.35), iu = L('index', true, 0.5, 0.5, 0.75, 0.35);
+  if (!(pu.pitch < -0.3 && iu.pitch < -0.3)) fail('vertical-consistent', `手掌 ${pu.pitch.toFixed(2)} 食指 ${iu.pitch.toFixed(2)}`);
+  else pass('vertical-consistent', `手往上：手掌 pitch=${pu.pitch.toFixed(2)}、食指 pitch=${iu.pitch.toFixed(2)}`);
+  if (Math.abs(pu.yaw) > 0.1) fail('vertical-no-yaw', `yaw=${pu.yaw.toFixed(3)}`);
+  else pass('vertical-no-yaw');
 }
 // 慢慢移動也算移動（每秒約 0.1 畫面寬）：不展開
 {
   const r = run([{ pose: 'open', x: (i, n) => 0.3 + 0.4 * (i / n), y: 0.7, frames: 120 }]);
   if (r.events.length) fail('slow-move-no-explode', JSON.stringify(r.events));
-  else pass('slow-move-no-explode', `panX=${r.panX.toFixed(3)}`);
+  else pass('slow-move-no-explode', `yaw=${r.yaw.toFixed(3)}`);
 }
 // (b) 手停住：約 HOLD_S 後展開，且停住時模型不動
 {
@@ -293,8 +318,8 @@ const tsec = (e) => ((e.now - 1000) / 1000).toFixed(2);
   if (exp.length !== 1) fail('steady-palm-explodes', JSON.stringify(r.events));
   else if ((exp[0].now - 1000) / 1000 < HOLD_S) fail('steady-palm-dwell', tsec(exp[0]));
   else pass('steady-palm-explodes', `t=${tsec(exp[0])}s`);
-  if (Math.hypot(r.panX, r.panY) > 0.001) fail('steady-palm-no-pan', `pan=${r.panX},${r.panY}`);
-  else pass('steady-palm-no-pan');
+  if (Math.hypot(r.panX, r.panY) > 0.001 || Math.abs(r.yaw) > 0.05) fail('steady-palm-still', `pan=${r.panX},${r.panY} yaw=${r.yaw}`);
+  else pass('steady-palm-still', `yaw=${r.yaw.toFixed(4)}`);
 }
 // 移動後停下：先穩定，再累積滿才展開
 {
@@ -320,12 +345,15 @@ const tsec = (e) => ((e.now - 1000) / 1000).toFixed(2);
   else if (!(half > 0.3 && half < 1)) fail('move-cancels-dwell-charge', `maxCharge=${half}`);
   else pass('move-cancels-dwell', `累積到 ${(half * 100).toFixed(0)}% 後移動 → 取消`);
 }
-// 握拳移動也不收合
+// 握拳移動＝移動模型，不收合、不旋轉
 {
   const r = run([{ pose: 'fist', x: (i, n) => 0.25 + 0.5 * (i / n), y: 0.7, frames: 60 }]);
   if (r.events.length) fail('moving-fist-no-collapse', JSON.stringify(r.events));
-  else if (Math.abs(r.panX) > 1e-6) fail('fist-does-not-pan', `panX=${r.panX}`);
-  else pass('moving-fist-no-collapse');
+  else if (!(r.panX > 0.35)) fail('moving-fist-pans', `panX=${r.panX.toFixed(3)}`);
+  else if (Math.abs(r.yaw) > 0.05) fail('moving-fist-no-rotate', `yaw=${r.yaw}`);
+  else pass('moving-fist-pans', `panX=${r.panX.toFixed(3)}（手移 0.50），不收合、不旋轉`);
+  if (!r.statuses.includes('pan')) fail('moving-fist-status-pan', r.statuses.slice(0, 20).join(','));
+  else pass('moving-fist-status-pan');
 }
 // (d) 冷卻＋需先換姿勢：一直張開不會重複觸發；張開→握拳不會來回亂跳
 {

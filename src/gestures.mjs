@@ -1,6 +1,8 @@
 /**
- * 手勢：張開手掌移動＝移動模型；張開手掌「停住」約 0.5 秒＝展開；握拳停住＝收合；
- * 只伸食指移動＝旋轉；捏合＝縮放。展開／收合要手停住才會累積，一移動就取消，避免和移動衝突。
+ * 手勢：張開手掌左右／上下移動＝旋轉模型（和只伸食指一樣）；握拳移動＝移動模型；
+ * 張開手掌「停住」約 0.5 秒＝展開；握拳停住＝收合；捏合＝縮放。
+ * 展開／收合要手停住才會累積，一移動就取消，避免和旋轉／移動衝突。
+ * 座標都先換成「使用者在鏡像預覽裡看到的方向」：手往畫面左移＝模型往左轉。
  */
 
 export const HOLD_S = 0.5;
@@ -121,6 +123,8 @@ export function createGestureMachine() {
     nExt: 0,
     nCurled: 0,
     pinchD: 0,
+    yawKick: 0,      // 張開手掌剛開始移動時，把錨點到現在的位移一次補成旋轉
+    pitchKick: 0,
     fastRaw: null,
     fastN: 0,
     sm: null,        // 平滑後的手掌中心
@@ -194,7 +198,9 @@ export function createGestureMachine() {
       s.velX = 0;
       s.velY = 0;
     }
-    return { dYaw: s.velX * dt, dPitch: s.velY * dt, velX: s.velX, velY: s.velY };
+    const kx = s.yawKick, ky = s.pitchKick;
+    s.yawKick = 0; s.pitchKick = 0;
+    return { dYaw: s.velX * dt + kx, dPitch: s.velY * dt + ky, velX: s.velX, velY: s.velY };
   }
 
   function update({ now, landmarks, mirrored = false, ignore = false, zoom = 1, clampZ = (z) => z }) {
@@ -326,17 +332,28 @@ export function createGestureMachine() {
       if (!s.moving) {
         const off = Math.hypot(s.sm.x - s.anchor.x, s.sm.y - s.anchor.y);
         if (off > handSize * STILL_R || (vel > MOVE_V && now - h0.t >= VEL_WIN_S * 500)) {
-          // 開始移動：取消累積；張開手掌時把已累積的位移一次交給「移動模型」
+          // 開始移動：取消展開／收合的累積
           s.moving = true;
           s.stillFor = 0;
           s.latch = null; // 移動過再停住＝新的意圖，可再觸發
-          if (want === 'open') { out.dPanX = s.sm.x - s.anchor.x; out.dPanY = s.sm.y - s.anchor.y; }
+          // 已累積的位移一次補上：張開手掌＝旋轉，握拳＝移動模型
+          const ox = s.sm.x - s.anchor.x, oy = s.sm.y - s.anchor.y;
+          if (want === 'open') { s.yawKick += ox * YAW_GAIN; s.pitchKick += oy * PITCH_GAIN; }
+          else { out.dPanX = ox; out.dPanY = oy; }
         }
       } else {
         const dx = prevSm ? s.sm.x - prevSm.x : 0, dy = prevSm ? s.sm.y - prevSm.y : 0;
+        const lx = Math.abs(dx) > PAN_DEADZONE ? dx : 0, ly = Math.abs(dy) > PAN_DEADZONE ? dy : 0;
         if (want === 'open') {
-          out.dPanX = Math.abs(dx) > PAN_DEADZONE ? dx : 0;
-          out.dPanY = Math.abs(dy) > PAN_DEADZONE ? dy : 0;
+          // 張開手掌移動＝旋轉：和只伸食指同一套增益與慣性
+          s.indexLive = true;
+          s.targetVelX = (lx / dt) * YAW_GAIN;
+          s.targetVelY = (ly / dt) * PITCH_GAIN;
+          out.velX = s.targetVelX;
+          out.velY = s.targetVelY;
+        } else {
+          out.dPanX = lx;
+          out.dPanY = ly;
         }
         s.stillFor = vel < STILL_V ? s.stillFor + dtHold : 0;
         if (s.stillFor >= SETTLE_S) { s.moving = false; s.anchor = { ...s.sm }; s.stillFor = 0; }
@@ -373,8 +390,8 @@ export function createGestureMachine() {
         out.status = want;
         out.lastAction = s.lastAction;
       }
-    } else if (want === 'open' && s.moving) {
-      out.status = 'pan';
+    } else if (s.moving) {
+      out.status = want === 'open' ? 'rotate' : 'pan';
     } else {
       out.status = pose === 'none' ? 'none' : pose;
     }
