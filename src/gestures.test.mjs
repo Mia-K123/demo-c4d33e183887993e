@@ -1,8 +1,8 @@
-import { classifyPose, createGestureMachine, applyMirrorX, palmCenter, HOLD_S } from './gestures.mjs';
+import { classifyPose, createGestureMachine, applyMirrorX, palmCenter, handSize, HOLD_MS, COOLDOWN_MS, ROT_PER_W } from './gestures.mjs';
 
 function pt(x, y) { return { x, y, z: 0 }; }
 
-export function makeHand({ x = 0.5, y = 0.7, pose = 'open', scale = 0.22, jitter = 0 } = {}) {
+export function makeHand({ x = 0.5, y = 0.7, pose = 'open', scale = 0.22, jitter = 0, gap = 0.05 } = {}) {
   const j = () => (Math.random() - 0.5) * 2 * jitter;
   const lm = Array.from({ length: 21 }, () => pt(x, y));
   lm[0] = pt(x, y);
@@ -17,6 +17,7 @@ export function makeHand({ x = 0.5, y = 0.7, pose = 'open', scale = 0.22, jitter
   ];
   const curlSet = pose === 'open' ? [false, false, false, false]
     : pose === 'index' || pose === 'pinch' ? [false, true, true, true]
+    : pose === 'v' ? [false, false, true, true]
     : pose === 'fist3' ? [true, true, true, false] // 三指捲、小指略伸
     : pose === 'half' ? [true, true, false, false]
     : [true, true, true, true]; // fist
@@ -40,12 +41,15 @@ export function makeHand({ x = 0.5, y = 0.7, pose = 'open', scale = 0.22, jitter
     lm[3] = pt(x - scale * 0.52, y - palm * 0.85);
     lm[4] = pt(x - scale * 0.72, y - palm * 1.15);
   } else if (pose === 'pinch') {
+    // 拇指尖離食指尖 gap × 手掌大小（往左下）
     const ix = lm[8].x, iy = lm[8].y;
+    const hs = Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y);
+    const tx = ix - gap * hs * 0.8, ty = iy + gap * hs * 0.6;
     lm[1] = pt(x - scale * 0.18, y - palm * 0.25);
     lm[2] = pt(x - scale * 0.28, mcpY - scale * 0.15);
-    lm[3] = pt(ix - scale * 0.08, iy + scale * 0.06);
-    lm[4] = pt(ix - scale * 0.03, iy + scale * 0.02);
-  } else if (pose === 'index') {
+    lm[3] = pt((lm[2].x + tx) / 2, (lm[2].y + ty) / 2);
+    lm[4] = pt(tx, ty);
+  } else if (pose === 'index' || pose === 'v') {
     lm[1] = pt(x - scale * 0.1, y - palm * 0.3);
     lm[2] = pt(x - scale * 0.16, mcpY + palm * 0.05);
     lm[3] = pt(x - scale * 0.12, mcpY + palm * 0.2);
@@ -63,390 +67,151 @@ export function makeHand({ x = 0.5, y = 0.7, pose = 'open', scale = 0.22, jitter
   return lm;
 }
 
-function run(seq, { mirrored = false, fps = 30 } = {}) {
+/** 依序餵手勢，模擬偵測 fps 與 60fps 畫面 tick。step: {pose,x,y,gap,frames|ms,jitter,lost,score,scale} */
+function run(seq, { mirrored = true, fps = 30, zoom0 = 1 } = {}) {
   const g = createGestureMachine();
-  const events = [];
-  let yaw = 0, pitch = 0, zoom = 1, panX = 0, panY = 0, maxCharge = 0;
-  const statuses = [];
-  let now = 1000;
+  let yaw = 0, pitch = 0, zoom = zoom0, panX = 0, panY = 0, maxCharge = 0, now = 1000;
+  const events = [], statuses = [], trace = [];
   const dt = 1000 / fps;
   for (const step of seq) {
-    const n = step.frames ?? 1;
+    const n = step.frames ?? Math.round((step.ms ?? 0) / dt);
     for (let i = 0; i < n; i++) {
       now += dt;
-      const x = typeof step.x === 'function' ? step.x(i, n, now) : step.x;
-      const y = typeof step.y === 'function' ? step.y(i, n, now) : (step.y ?? 0.7);
-      const lm = step.lm ? step.lm(i, n) : makeHand({ x, y, pose: step.pose, jitter: step.jitter || 0 });
-      const r = g.update({ now, landmarks: step.lost ? null : lm, mirrored, zoom });
-      zoom = r.zoom;
-      panX += r.dPanX || 0; panY += r.dPanY || 0;
+      const f = (v, d) => (typeof v === 'function' ? v(i, n) : (v ?? d));
+      const lm = step.lost ? null : makeHand({ x: f(step.x, 0.5), y: f(step.y, 0.6), pose: step.pose, gap: f(step.gap, 0.05), jitter: step.jitter || 0, scale: step.scale ?? 0.22 });
+      const r = g.update({ now, landmarks: lm, mirrored, zoom, clampZ: (z) => Math.max(0.3, Math.min(4, z)), score: step.score ?? 1 });
+      if (r.zoomSet != null) zoom = r.zoomSet;
+      panX += r.dPanX; panY += r.dPanY;
       maxCharge = Math.max(maxCharge, r.charge || 0);
       statuses.push(r.status);
-      // 偵測 ~30fps、畫面 60fps：在兩個偵測之間補 tick
-      const steps = Math.max(1, Math.round((dt / 1000) * 60));
-      const slice = (dt / 1000) / steps;
-      for (let k = 0; k < steps; k++) {
-        const tr = g.tick(slice);
-        yaw += tr.dYaw;
-        pitch += tr.dPitch;
-      }
-      if (r.triggered) events.push({ type: r.triggered, now, yaw, charge: r.charge });
+      for (let k = 0, m = Math.max(1, Math.round(dt / (1000 / 60))); k < m; k++) { const tr = g.tick(); yaw += tr.dYaw; pitch += tr.dPitch; }
+      if (r.triggered) events.push({ type: r.triggered, t: (now - 1000) / 1000 });
+      trace.push({ t: now - 1000, yaw, panX, zoom, s: r.status });
     }
   }
-  return { yaw, pitch, zoom, panX, panY, maxCharge, statuses, events, machine: g };
+  return { yaw, pitch, zoom, panX, panY, maxCharge, events, statuses, trace };
 }
 
 const results = [];
 const pass = (n, m = '') => { results.push({ n, ok: true, m }); console.log('PASS', n, m); };
 const fail = (n, m) => { results.push({ n, ok: false, m }); console.error('FAIL', n, m); };
+const check = (n, cond, m) => (cond ? pass(n, m) : fail(n, m));
+const f3 = (v) => (+v).toFixed(3);
+const still = (pose, ms, extra = {}) => ({ pose, ms, x: 0.5, y: 0.6, ...extra });
+const move = (pose, ms, x0, x1, y0 = 0.6, y1 = 0.6, extra = {}) => ({ pose, ms, x: (i, n) => x0 + (x1 - x0) * (i / Math.max(1, n - 1)), y: (i, n) => y0 + (y1 - y0) * (i / Math.max(1, n - 1)), ...extra });
 
-// --- classify ---
-{
-  const cases = [
-    ['open', 'open'],
-    ['fist', 'fist'],
-    ['fist3', 'fist'],
-    ['pinch', 'pinch'],
-    ['index', 'index'],
-    ['half', 'move'],
-  ];
-  for (const [pose, expect] of cases) {
-    const c = classifyPose(makeHand({ pose }));
-    if (c.g !== expect) fail(`classify-${pose}`, JSON.stringify(c));
-    else pass(`classify-${pose}`, `nExt=${c.nExt} nCurled=${c.nCurled} pinchD=${c.pinchD.toFixed(2)}`);
-  }
+// ==== 姿勢 ====
+for (const [pose, want] of [['open', 'open'], ['fist', 'fist'], ['fist3', 'fist'], ['index', 'index'], ['v', 'v'], ['pinch', 'pinch'], ['half', 'none']]) {
+  const c = classifyPose(makeHand({ pose }));
+  check(`classify-${pose}`, c.g === want, `→ ${c.g} pinchD=${c.pinchD.toFixed(2)}`);
 }
+check('classify-pinch-spread-is-not-pinch', classifyPose(makeHand({ pose: 'pinch', gap: 0.6 })).g !== 'pinch', classifyPose(makeHand({ pose: 'pinch', gap: 0.6 })).g);
 
-// 優先：捏合 > 食指 > 握拳 > 張開。捏合時其他指可張開。
-{
-  const lm = makeHand({ pose: 'open' });
-  // 把拇指拉近食指尖，應判 pinch 而非 open
-  lm[4] = { x: lm[8].x + 0.01, y: lm[8].y + 0.01, z: 0 };
-  const c = classifyPose(lm);
-  if (c.g !== 'pinch') fail('priority-pinch-over-open', JSON.stringify(c));
-  else pass('priority-pinch-over-open', `pinchD=${c.pinchD.toFixed(2)}`);
+// ==== 手放著不動＝模型不動（含抖動）====
+for (const pose of ['open', 'fist', 'v', 'index', 'pinch', 'half']) {
+  const r = run([still(pose, 3000, { jitter: 0.003, x: 0.5 })]);
+  const moved = Math.abs(r.yaw) + Math.abs(r.pitch) + Math.abs(r.panX) + Math.abs(r.panY) + Math.abs(r.zoom - 1);
+  const toggles = r.events.length;
+  const okEv = pose === 'open' ? toggles === 1 : toggles === 0;
+  check(`still-${pose}-no-motion`, moved < 1e-9 && okEv, `抖動 ±0.003、3 秒：yaw=${f3(r.yaw)} pan=${f3(r.panX)} zoom=${f3(r.zoom)} 觸發=${toggles}`);
 }
 
-// 握拳即使拇指外貼也不該變 pinch（食指已捲曲）
+// ==== ✊ 握拳旋轉 ====
 {
-  const c = classifyPose(makeHand({ pose: 'fist' }));
-  if (c.g !== 'fist') fail('fist-ignores-thumb', JSON.stringify(c));
-  else pass('fist-ignores-thumb', `pinchD=${c.pinchD.toFixed(2)} nCurled=${c.nCurled}`);
+  // 前鏡頭（鏡像）：手往畫面左＝原始 x 變大
+  const L = run([still('fist', 400, { x: 0.35 }), move('fist', 800, 0.35, 0.65)]);
+  const R = run([still('fist', 400, { x: 0.65 }), move('fist', 800, 0.65, 0.35)]);
+  check('fist-left-turns-left-front', L.yaw < -0.6 && R.yaw > 0.6, `畫面左 yaw=${f3(L.yaw)}、畫面右 yaw=${f3(R.yaw)}（手移 0.30 → 理想 ±${f3(0.3 * ROT_PER_W)}）`);
+  check('fist-rotate-only', Math.abs(L.panX) < 1e-9 && L.zoom === 1 && !L.events.length, `pan=${L.panX} zoom=${L.zoom}`);
+  const rl = run([still('fist', 400, { x: 0.65 }), move('fist', 800, 0.65, 0.35)], { mirrored: false });
+  check('fist-left-turns-left-rear', rl.yaw < -0.6, `後鏡頭畫面左 yaw=${f3(rl.yaw)}`);
+  const up = run([still('fist', 400, { y: 0.7 }), move('fist', 800, 0.5, 0.5, 0.7, 0.4)]);
+  check('fist-up-tilts', up.pitch < -0.3 && Math.abs(up.yaw) < 0.05, `手往上 pitch=${f3(up.pitch)} yaw=${f3(up.yaw)}`);
+  // 抓住要 150 ms 穩定＋100 ms 定錨：握拳一出現就移動，前 250 ms 不動
+  const g = run([move('fist', 240, 0.3, 0.5)]);
+  check('fist-grab-delay', Math.abs(g.yaw) < 1e-9, `0.24 秒內 yaw=${f3(g.yaw)}`);
+  const g2 = run([move('fist', 700, 0.3, 0.6)]);
+  const t1 = g2.trace.find((e) => Math.abs(e.yaw) > 1e-6);
+  check('fist-grab-starts', t1 && t1.t >= 250 && t1.t <= 380, `開始轉的時間 ${t1 ? t1.t.toFixed(0) : '-'} ms`);
+  // 握拳停住不做事（不收合、不切換）
+  const h = run([still('fist', 3000, {})]);
+  check('fist-hold-does-nothing', !h.events.length && Math.abs(h.yaw) < 1e-9, `events=${h.events.length}`);
+}
+// 放開：張開手＝放開，模型停在原地；沒有慣性；放開時張手帶動的位移被倒回
+{
+  const r = run([still('fist', 400, { x: 0.35 }), move('fist', 600, 0.35, 0.6), still('fist', 200, { x: 0.6 })]);
+  const before = r.yaw;
+  const r2 = run([still('fist', 400, { x: 0.35 }), move('fist', 600, 0.35, 0.6), still('fist', 200, { x: 0.6 }),
+    move('open', 150, 0.6, 0.68), still('open', 1000, { x: 0.68 })]);
+  check('release-model-stays', Math.abs(r2.yaw - before) < 0.02, `放開前 yaw=${f3(before)}、張手（手掌再移 0.08）並停 1 秒後 yaw=${f3(r2.yaw)}`);
+  const lost = run([still('fist', 400, { x: 0.35 }), move('fist', 600, 0.35, 0.6), { lost: true, frames: 30 }]);
+  const lt = lost.trace;
+  check('hand-lost-no-inertia', Math.abs(lt[lt.length - 1].yaw - lt[lt.length - 25].yaw) < 1e-9, `手離開後 yaw 不再變（${f3(lt[lt.length - 1].yaw)}）`);
+  // 單幀誤判（一幀 open）不會放開
+  const glitch = run([still('fist', 400, { x: 0.35 }), move('fist', 300, 0.35, 0.45), still('open', 0, { frames: 1, x: 0.45 }), move('fist', 300, 0.45, 0.55)]);
+  check('one-frame-glitch-keeps-grab', glitch.yaw < -0.35, `yaw=${f3(glitch.yaw)}（連續握拳 0.20 → 理想 ${f3(-0.2 * ROT_PER_W)} 扣死區）`);
 }
 
-// --- still open → explode once, cooldown ---
+// ==== 🤏 捏住後張開／靠近＝縮放 ====
 {
-  const r = run([
-    { pose: 'open', x: 0.5, y: 0.7, frames: 25 },
-    { pose: 'open', x: 0.5, y: 0.7, frames: 15 },
-  ]);
-  const exp = r.events.filter((e) => e.type === 'explode');
-  if (exp.length !== 1) fail('open-explode-once', JSON.stringify(r.events));
-  else pass('open-explode-once', `t=${((exp[0].now - 1000) / 1000).toFixed(2)}s`);
+  const zin = run([still('pinch', 400, { gap: 0.15 }), { pose: 'pinch', ms: 600, gap: (i, n) => 0.15 + 0.75 * (i / (n - 1)) }, still('pinch', 200, { gap: 0.9 })]);
+  check('pinch-spread-zooms-in', zin.zoom > 2, `捏住後張開到 0.9：zoom=${f3(zin.zoom)}`);
+  const zout = run([still('pinch', 400, { gap: 0.22 }), { pose: 'pinch', ms: 500, gap: (i, n) => 0.22 - 0.2 * (i / (n - 1)) }, still('pinch', 200, { gap: 0.02 })]);
+  check('pinch-close-zooms-out', zout.zoom < 0.7, `捏緊到 0.02：zoom=${f3(zout.zoom)}`);
+  check('pinch-zoom-only', Math.abs(zin.yaw) < 1e-9 && Math.abs(zin.panX) < 1e-9, `yaw=${zin.yaw} pan=${zin.panX}`);
+  // 沒先捏住：直接張開的拇指食指（像 L）移動距離不縮放
+  const noEngage = run([{ pose: 'pinch', ms: 1000, gap: (i, n) => 0.5 + 0.4 * (i / (n - 1)) }]);
+  check('pinch-needs-engage', noEngage.zoom === 1, `zoom=${noEngage.zoom}`);
+  // 握拳過程經過捏合（約 0.1 秒）不縮放
+  const tr = run([still('open', 300), still('pinch', 100, { gap: 0.1 }), still('fist', 1500)]);
+  check('fist-transition-no-zoom', tr.zoom === 1 && Math.abs(tr.yaw) < 1e-9, `zoom=${tr.zoom}`);
+  // 縮放中握拳放開：捏緊帶來的縮小被倒回
+  const zf = run([still('pinch', 400, { gap: 0.6 }), still('pinch', 300, { gap: 0.6 }), { pose: 'pinch', ms: 90, gap: (i, n) => 0.6 - 0.5 * (i / (n - 1)) }, still('fist', 600)]);
+  check('zoom-release-rewind', Math.abs(zf.zoom - 1) < 0.05, `zoom=${f3(zf.zoom)}`);
 }
 
-// --- still fist → collapse ---
+// ==== ✌️ V 字移動＝平移 ====
 {
-  const r = run([{ pose: 'fist', x: 0.5, y: 0.7, frames: 25 }]);
-  const col = r.events.filter((e) => e.type === 'collapse');
-  if (col.length !== 1) fail('fist-collapse', JSON.stringify(r.events));
-  else pass('fist-collapse', `t=${((col[0].now - 1000) / 1000).toFixed(2)}s`);
+  // 前鏡頭：原始 x 變小＝使用者看到手往畫面右
+  const r = run([still('v', 400, { x: 0.65 }), move('v', 800, 0.65, 0.35), still('v', 100, { x: 0.35 })]);
+  check('v-right-pans-right', r.panX > 0.2 && Math.abs(r.yaw) < 1e-9 && r.zoom === 1, `畫面右移 0.30：panX=${f3(r.panX)} yaw=${r.yaw}`);
+  const l = run([still('v', 400, { x: 0.35 }), move('v', 800, 0.35, 0.65)]);
+  check('v-left-pans-left', l.panX < -0.2, `畫面左 panX=${f3(l.panX)}`);
 }
 
-// --- jittery real-ish fist（小幅抖動、拇指外貼、偶發 3 指捲）仍應收合 ---
+// ==== 🖐 張開手掌：只做停住切換 ====
 {
-  const r = run([{
-    pose: 'fist', x: 0.5, y: 0.7, frames: 30, jitter: 0.01,
-    lm: (i) => makeHand({ pose: i % 7 === 0 ? 'fist3' : 'fist', x: 0.5 + Math.sin(i) * 0.008, y: 0.7 + Math.cos(i * 1.3) * 0.006 }),
-  }]);
-  const col = r.events.filter((e) => e.type === 'collapse');
-  if (col.length < 1) fail('jittery-fist-collapse', JSON.stringify(r.events));
-  else pass('jittery-fist-collapse', `n=${col.length} t=${((col[0].now - 1000) / 1000).toFixed(2)}s`);
+  const r = run([still('open', 4000)]);
+  const t = r.events.map((e) => e.t);
+  check('palm-hold-toggles-once', r.events.length === 1 && t[0] >= HOLD_MS / 1000 && t[0] < 1.0, `4 秒只觸發 1 次，t=${t[0]?.toFixed(2)}s`);
+  const mv = run([move('open', 3000, 0.2, 0.8), move('open', 3000, 0.8, 0.2)]);
+  check('palm-move-no-toggle-no-motion', !mv.events.length && Math.abs(mv.yaw) + Math.abs(mv.panX) < 1e-9 && mv.zoom === 1, `maxCharge=${mv.maxCharge.toFixed(2)}`);
+  const ms = run([move('open', 1000, 0.3, 0.6), still('open', 1500, { x: 0.6 })]);
+  check('palm-move-then-hold', ms.events.length === 1 && ms.events[0].t >= 1.0 + HOLD_MS / 1000, `停下 1.00s → 觸發 ${ms.events[0]?.t.toFixed(2)}s`);
+  const re = run([still('open', 900), still('fist', 1200), still('open', 1200)]);
+  const g = re.events.length === 2 ? re.events[1].t - re.events[0].t : 0;
+  check('palm-retrigger-after-pose-change', re.events.length === 2 && g * 1000 >= COOLDOWN_MS, `兩次間隔 ${g.toFixed(2)}s`);
+  const quick = run([still('open', 800), still('index', 150), still('open', 500)]);
+  check('palm-cooldown', quick.events.length === 1, `冷卻內不再觸發（${quick.events.length} 次）`);
 }
 
-// --- 只伸食指左右移：旋轉，不開合 ---
+// ==== ☝️ 休息、其他 ====
 {
-  const frames = 30;
-  const r = run([
-    { pose: 'index', x: 0.25, y: 0.7, frames: 8 },
-    { pose: 'index', x: (i, n) => 0.25 + 0.4 * ((i + 1) / n), y: 0.7, frames },
-  ]);
-  if (r.events.length) fail('index-no-trigger', JSON.stringify(r.events));
-  else pass('index-no-trigger');
-  if (r.yaw <= 0.3) fail('index-rotates', `yaw=${r.yaw.toFixed(3)}`);
-  else pass('index-rotates', `yaw=${r.yaw.toFixed(3)}`);
+  const r = run([move('index', 1500, 0.2, 0.8)]);
+  check('index-rest-no-motion', Math.abs(r.yaw) + Math.abs(r.panX) < 1e-9 && !r.events.length && r.statuses.includes('rest'), `yaw=${r.yaw}`);
+  const h = run([move('half', 1500, 0.2, 0.8)]);
+  check('half-open-no-motion', Math.abs(h.yaw) + Math.abs(h.panX) < 1e-9, `yaw=${h.yaw}`);
+  const far = run([still('fist', 300, { scale: 0.05 }), move('fist', 800, 0.3, 0.7, 0.6, 0.6, { scale: 0.05 })]);
+  check('too-far-hint-only', Math.abs(far.yaw) < 1e-9 && far.statuses.at(-1) === 'far', `status=${far.statuses.at(-1)}`);
+  const low = run([still('fist', 300, { score: 0.4 }), move('fist', 800, 0.3, 0.7, 0.6, 0.6, { score: 0.4 })]);
+  check('low-confidence-hint-only', Math.abs(low.yaw) < 1e-9 && low.statuses.at(-1) === 'far', `status=${low.statuses.at(-1)}`);
 }
-
-// 握拳停住（沒移動）不會旋轉
+// ==== 偵測較慢（15fps）====
 {
-  const r = run([{ pose: 'fist', x: 0.5, y: 0.7, frames: 20 }]);
-  if (Math.abs(r.yaw) > 0.05) fail('still-fist-does-not-rotate', `yaw=${r.yaw}`);
-  else pass('still-fist-does-not-rotate', `yaw=${r.yaw.toFixed(4)}`);
-}
-
-// --- pinch zoom, not collapse ---
-{
-  const g = createGestureMachine();
-  let zoom = 1, now = 1000, triggered = [];
-  for (let i = 0; i < 20; i++) {
-    now += 1000 / 30;
-    const lm = makeHand({ pose: 'pinch', x: 0.5 });
-    lm[8].x += 0.02 * i;
-    const r = g.update({ now, landmarks: lm, zoom });
-    zoom = r.zoom;
-    if (r.triggered) triggered.push(r.triggered);
-  }
-  if (triggered.length) fail('pinch-no-trigger', JSON.stringify(triggered));
-  else pass('pinch-no-trigger');
-  if (!(zoom > 1.05)) fail('pinch-zooms', `zoom=${zoom}`);
-  else pass('pinch-zooms', `zoom=${zoom.toFixed(3)}`);
-}
-
-// --- 前鏡頭鏡像：使用者向右（raw x 變小）→ yaw 增加 ---
-{
-  const rawL = palmCenter(makeHand({ x: 0.7 }));
-  const rawR = palmCenter(makeHand({ x: 0.3 }));
-  const mL = applyMirrorX(rawL, { facing: 'user' });
-  const mR = applyMirrorX(rawR, { facing: 'user' });
-  if (!(mL.x < mR.x) || !mL.mirrored) fail('mirror-front', JSON.stringify({ mL, mR }));
-  else pass('mirror-front', `left ${mL.x.toFixed(2)} < right ${mR.x.toFixed(2)}`);
-  const rearL = applyMirrorX(rawL, { facing: 'environment' });
-  if (rearL.mirrored) fail('mirror-rear', 'should not mirror');
-  else pass('mirror-rear');
-
-  const g = createGestureMachine();
-  let yaw = 0, now = 1000;
-  for (let i = 0; i < 24; i++) {
-    now += 1000 / 30;
-    const x = 0.7 - 0.4 * (i / 23);
-    const r = g.update({ now, landmarks: makeHand({ pose: 'index', x }), mirrored: true });
-    const tr = g.tick(1 / 30);
-    yaw += tr.dYaw;
-  }
-  if (yaw <= 0.25) fail('mirror-yaw-sign', `yaw=${yaw.toFixed(3)}`);
-  else pass('mirror-yaw-sign', `yaw=${yaw.toFixed(3)}`);
-}
-
-// --- 食指旋轉：第一個位移幀立刻有 yaw（不必等多數決）---
-{
-  const g = createGestureMachine();
-  let yaw = 0, now = 1000;
-  g.update({ now, landmarks: makeHand({ pose: 'index', x: 0.3 }), mirrored: false });
-  now += 1000 / 30;
-  g.update({ now, landmarks: makeHand({ pose: 'index', x: 0.42 }), mirrored: false });
-  for (let k = 0; k < 2; k++) yaw += g.tick(1 / 60).dYaw;
-  if (yaw <= 0.02) fail('index-rotates-immediately', `yaw=${yaw.toFixed(4)}`);
-  else pass('index-rotates-immediately', `yaw=${yaw.toFixed(3)}`);
-}
-
-// --- 放開食指後慣性續轉，之後逐漸停下 ---
-{
-  const g = createGestureMachine();
-  let yaw = 0, now = 1000;
-  for (let i = 0; i < 10; i++) {
-    now += 1000 / 30;
-    g.update({ now, landmarks: makeHand({ pose: 'index', x: 0.3 + i * 0.03 }) });
-    yaw += g.tick(1 / 30).dYaw;
-  }
-  const afterMove = yaw;
-  // 手勢改張開（非食指），速度應帶一段慣性
-  now += 1000 / 30;
-  g.update({ now, landmarks: makeHand({ pose: 'open', x: 0.3 + 9 * 0.03 }) });
-  let coast = 0;
-  for (let k = 0; k < 20; k++) {
-    const d = g.tick(1 / 60).dYaw;
-    coast += d;
-    yaw += d;
-  }
-  if (!(afterMove > 0.2)) fail('index-inertia-move', `afterMove=${afterMove.toFixed(3)}`);
-  else if (!(coast > 0.01)) fail('index-inertia-coast', `coast=${coast.toFixed(4)} afterMove=${afterMove.toFixed(3)}`);
-  else pass('index-inertia', `move=${afterMove.toFixed(3)} coast=${coast.toFixed(3)}`);
-}
-
-// ==== 移動與展開不衝突 ====
-const tsec = (e) => ((e.now - 1000) / 1000).toFixed(2);
-// (a) 張開手掌一直移動：模型跟著移動，絕不展開、也不旋轉
-{
-  const r = run([
-    { pose: 'open', x: (i, n) => 0.25 + 0.5 * (i / n), y: (i, n) => 0.7 - 0.1 * Math.sin(i / 6), frames: 60 },
-    { pose: 'open', x: (i, n) => 0.75 - 0.5 * (i / n), y: 0.7, frames: 60 },
-  ]);
-  const exp = r.events.filter((e) => e.type === 'explode');
-  if (exp.length) fail('moving-palm-never-explodes', JSON.stringify(r.events));
-  else pass('moving-palm-never-explodes', `maxCharge=${r.maxCharge.toFixed(2)}`);
-  const first = run([{ pose: 'open', x: (i, n) => 0.25 + 0.5 * (i / n), y: 0.7, frames: 60 }]);
-  if (!(first.panX > 0.35)) fail('moving-palm-pans', `panX=${first.panX.toFixed(3)}`);
-  else pass('moving-palm-pans', `panX=${first.panX.toFixed(3)}（手移 0.50）`);
-  if (Math.abs(first.yaw) > 0.05) fail('moving-palm-no-rotate', `yaw=${first.yaw}`);
-  else pass('moving-palm-no-rotate', `yaw=${first.yaw.toFixed(4)}`);
-  if (!r.statuses.includes('pan')) fail('moving-palm-status-pan', r.statuses.slice(0, 20).join(','));
-  else pass('moving-palm-status-pan');
-}
-// 方向：以使用者在鏡像預覽看到的方向為準。手往畫面左＝yaw 變小（模型往左轉），往右＝變大。
-{
-  const L = (pose, mirrored, x0, x1, y0 = 0.7, y1 = 0.7) =>
-    run([{ pose, x: x0, y: y0, frames: 6 }, { pose, x: (i, n) => x0 + (x1 - x0) * (i / n), y: (i, n) => y0 + (y1 - y0) * (i / n), frames: 30 }], { mirrored });
-  // 前鏡頭（鏡像）：使用者手往畫面左＝原始影像 x 變大
-  const fl = L('fist', true, 0.3, 0.7), fr = L('fist', true, 0.7, 0.3);
-  if (!(fl.yaw < -0.5 && fr.yaw > 0.5)) fail('fist-dir-front', `左 yaw=${fl.yaw.toFixed(2)} 右 yaw=${fr.yaw.toFixed(2)}`);
-  else pass('fist-dir-front', `畫面左 yaw=${fl.yaw.toFixed(2)}、畫面右 yaw=${fr.yaw.toFixed(2)}`);
-  if (fl.events.length || fr.events.length || Math.hypot(fl.panX, fr.panX) > 1e-6) fail('fist-rotate-only', JSON.stringify([fl.events, fr.events, fl.panX, fr.panX]));
-  else pass('fist-rotate-only', '握拳移動：不收合、不平移');
-  // 後鏡頭（不鏡像）：手往畫面左＝原始 x 變小
-  const rl = L('fist', false, 0.7, 0.3), rr = L('fist', false, 0.3, 0.7);
-  if (!(rl.yaw < -0.5 && rr.yaw > 0.5)) fail('fist-dir-rear', `左 yaw=${rl.yaw.toFixed(2)} 右 yaw=${rr.yaw.toFixed(2)}`);
-  else pass('fist-dir-rear', `畫面左 yaw=${rl.yaw.toFixed(2)}、畫面右 yaw=${rr.yaw.toFixed(2)}`);
-  // 手掌移動同方向：平移、不旋轉
-  const pl = L('open', true, 0.3, 0.7);
-  if (!(pl.panX < -0.2) || Math.abs(pl.yaw) > 0.05) fail('palm-dir-slides', `panX=${pl.panX.toFixed(2)} yaw=${pl.yaw.toFixed(3)}`);
-  else pass('palm-dir-slides', `手掌畫面左 panX=${pl.panX.toFixed(2)}、yaw=${pl.yaw.toFixed(3)}`);
-  // 食指旋轉方向一致
-  const il = L('index', true, 0.3, 0.7);
-  if (!(il.yaw < -0.5)) fail('index-dir-front', `yaw=${il.yaw.toFixed(2)}`);
-  else pass('index-dir-front', `食指畫面左 yaw=${il.yaw.toFixed(2)}`);
-  // 上下：和食指、觸控一致（手往上＝pitch 變小）
-  const pu = L('fist', true, 0.5, 0.5, 0.75, 0.35), iu = L('index', true, 0.5, 0.5, 0.75, 0.35);
-  if (!(pu.pitch < -0.3 && iu.pitch < -0.3)) fail('vertical-consistent', `握拳 ${pu.pitch.toFixed(2)} 食指 ${iu.pitch.toFixed(2)}`);
-  else pass('vertical-consistent', `手往上：握拳 pitch=${pu.pitch.toFixed(2)}、食指 pitch=${iu.pitch.toFixed(2)}`);
-  if (Math.abs(pu.yaw) > 0.1) fail('vertical-no-yaw', `yaw=${pu.yaw.toFixed(3)}`);
-  else pass('vertical-no-yaw');
-}
-// 慢慢移動也算移動（每秒約 0.1 畫面寬）：不展開
-{
-  const r = run([{ pose: 'open', x: (i, n) => 0.3 + 0.4 * (i / n), y: 0.7, frames: 120 }]);
-  if (r.events.length) fail('slow-move-no-explode', JSON.stringify(r.events));
-  else pass('slow-move-no-explode', `panX=${r.panX.toFixed(3)}`);
-}
-// (b) 手停住：約 HOLD_S 後展開，且停住時模型不動
-{
-  const r = run([{ pose: 'open', x: 0.5, y: 0.7, frames: 30, jitter: 0.004 }]);
-  const exp = r.events.filter((e) => e.type === 'explode');
-  if (exp.length !== 1) fail('steady-palm-explodes', JSON.stringify(r.events));
-  else if ((exp[0].now - 1000) / 1000 < HOLD_S) fail('steady-palm-dwell', tsec(exp[0]));
-  else pass('steady-palm-explodes', `t=${tsec(exp[0])}s`);
-  if (Math.hypot(r.panX, r.panY) > 0.001 || Math.abs(r.yaw) > 0.05) fail('steady-palm-still', `pan=${r.panX},${r.panY} yaw=${r.yaw}`);
-  else pass('steady-palm-still', `yaw=${r.yaw.toFixed(4)}`);
-}
-// 移動後停下：先穩定，再累積滿才展開
-{
-  const r = run([
-    { pose: 'open', x: (i, n) => 0.25 + 0.4 * (i / n), y: 0.7, frames: 30 },
-    { pose: 'open', x: 0.65, y: 0.7, frames: 40 },
-  ]);
-  const exp = r.events.filter((e) => e.type === 'explode');
-  const tStop = 30 / 30;
-  if (exp.length !== 1) fail('move-then-hold-explodes', JSON.stringify(r.events));
-  else if ((exp[0].now - 1000) / 1000 - tStop < HOLD_S) fail('move-then-hold-dwell', `t=${tsec(exp[0])} stop=${tStop}`);
-  else pass('move-then-hold-explodes', `停下 ${tStop.toFixed(2)}s → 展開 ${tsec(exp[0])}s`);
-}
-// (c) 累積到一半就移動：取消，不展開
-{
-  const r = run([
-    { pose: 'open', x: 0.5, y: 0.7, frames: 10 },
-    { pose: 'open', x: (i, n) => 0.5 + 0.35 * (i / n), y: 0.7, frames: 12 },
-    { pose: 'open', x: (i, n) => 0.85 - 0.35 * (i / n), y: 0.7, frames: 12 },
-  ]);
-  const half = r.maxCharge;
-  if (r.events.length) fail('move-cancels-dwell', JSON.stringify(r.events));
-  else if (!(half > 0.3 && half < 1)) fail('move-cancels-dwell-charge', `maxCharge=${half}`);
-  else pass('move-cancels-dwell', `累積到 ${(half * 100).toFixed(0)}% 後移動 → 取消`);
-}
-// 握拳移動＝旋轉，不收合、不平移（來回移動、慢慢移也一樣）
-{
-  const r = run([
-    { pose: 'fist', x: (i, n) => 0.25 + 0.5 * (i / n), y: 0.7, frames: 60 },
-    { pose: 'fist', x: (i, n) => 0.75 - 0.5 * (i / n), y: 0.7, frames: 60 },
-    { pose: 'fist', x: (i, n) => 0.3 + 0.4 * (i / n), y: 0.7, frames: 120 },
-  ]);
-  if (r.events.length) fail('moving-fist-no-collapse', JSON.stringify(r.events));
-  else pass('moving-fist-no-collapse', `maxCharge=${r.maxCharge.toFixed(2)}`);
-  const f = run([{ pose: 'fist', x: (i, n) => 0.25 + 0.5 * (i / n), y: 0.7, frames: 60 }]);
-  if (!(f.yaw > 1) || Math.abs(f.panX) > 1e-6) fail('moving-fist-rotates', `yaw=${f.yaw.toFixed(3)} panX=${f.panX}`);
-  else pass('moving-fist-rotates', `yaw=${f.yaw.toFixed(3)} rad（手移 0.50），panX=0`);
-  if (!r.statuses.includes('rotate')) fail('moving-fist-status-rotate', r.statuses.slice(0, 20).join(','));
-  else pass('moving-fist-status-rotate');
-}
-// 握拳開始移動要跟手：移動後 0.25 秒內已轉超過 0.15 rad（含錨點位移補償）
-{
-  const r = run([
-    { pose: 'fist', x: 0.4, y: 0.7, frames: 8 },
-    { pose: 'fist', x: (i, n) => 0.4 + 0.25 * (i / n), y: 0.7, frames: 8 },
-  ]);
-  if (!(r.yaw > 0.15)) fail('fist-rotate-responsive', `0.27s 後 yaw=${r.yaw.toFixed(3)}`);
-  else pass('fist-rotate-responsive', `開始移動 0.27 秒 yaw=${r.yaw.toFixed(3)}`);
-}
-// 握拳旋轉後停住：之後仍可收合
-{
-  const r = run([
-    { pose: 'open', x: 0.5, y: 0.7, frames: 25 },
-    { pose: 'fist', x: 0.5, y: 0.7, frames: 8 },
-    { pose: 'fist', x: (i, n) => 0.5 + 0.3 * (i / n), y: 0.7, frames: 20 },
-    { pose: 'fist', x: 0.8, y: 0.7, frames: 45 },
-  ]);
-  const t = r.events.map((e) => e.type).join();
-  if (t !== 'explode,collapse') fail('fist-rotate-then-hold-collapses', t);
-  else pass('fist-rotate-then-hold-collapses', `收合 t=${tsec(r.events[1])}s`);
-}
-// (d) 冷卻＋需先換姿勢：一直張開不會重複觸發；張開→握拳不會來回亂跳
-{
-  const r = run([{ pose: 'open', x: 0.5, y: 0.7, frames: 120 }]);
-  const exp = r.events.filter((e) => e.type === 'explode');
-  if (exp.length !== 1) fail('hold-open-no-repeat', JSON.stringify(r.events.map(tsec)));
-  else pass('hold-open-no-repeat', `4 秒內只觸發 1 次（t=${tsec(exp[0])}s）`);
-}
-{
-  const r = run([
-    { pose: 'open', x: 0.5, y: 0.7, frames: 20 },
-    { pose: 'fist', x: 0.5, y: 0.7, frames: 6 },
-    { pose: 'open', x: 0.5, y: 0.7, frames: 6 },
-    { pose: 'fist', x: 0.5, y: 0.7, frames: 6 },
-  ]);
-  const types = r.events.map((e) => e.type);
-  if (types.join() !== 'explode') fail('cooldown-no-flipflop', JSON.stringify(r.events.map((e) => [e.type, tsec(e)])));
-  else pass('cooldown-no-flipflop', '快速切換只觸發第一次');
-  const r2 = run([
-    { pose: 'open', x: 0.5, y: 0.7, frames: 20 },
-    { pose: 'fist', x: 0.5, y: 0.7, frames: 45 },
-  ]);
-  const t2 = r2.events.map((e) => e.type).join();
-  if (t2 !== 'explode,collapse') fail('collapse-after-cooldown', t2);
-  else {
-    const gap = (r2.events[1].now - r2.events[0].now) / 1000;
-    if (gap < 0.8) fail('collapse-after-cooldown-gap', gap);
-    else pass('collapse-after-cooldown', `展開→收合間隔 ${gap.toFixed(2)}s`);
-  }
-}
-// 展開後移動、再停住：可再觸發（移動＝新的意圖）；不移動則不會
-{
-  const r = run([
-    { pose: 'open', x: 0.4, y: 0.7, frames: 30 },
-    { pose: 'open', x: (i, n) => 0.4 + 0.3 * (i / n), y: 0.7, frames: 20 },
-    { pose: 'open', x: 0.7, y: 0.7, frames: 40 },
-  ]);
-  const n = r.events.filter((e) => e.type === 'explode').length;
-  if (n !== 2) fail('move-releases-latch', JSON.stringify(r.events.map(tsec)));
-  else pass('move-releases-latch', '停住→展開、移動後再停住→再觸發');
-}
-// 偵測較慢（10fps）的裝置：停住計時仍接近實際秒數
-{
-  const r = run([{ pose: 'open', x: 0.5, y: 0.7, frames: 20 }], { fps: 10 });
-  const exp = r.events.filter((e) => e.type === 'explode');
-  const t = exp.length ? (exp[0].now - 1000) / 1000 : -1;
-  if (exp.length !== 1 || t < HOLD_S || t > 1.2) fail('slow-device-dwell', JSON.stringify(r.events));
-  else pass('slow-device-dwell', `10fps → ${t.toFixed(2)}s`);
-}
-// 遲滯：張開時偶發一幀「食指」不會切成旋轉
-{
-  const g = createGestureMachine();
-  let now = 1000, rotated = 0;
-  for (let i = 0; i < 30; i++) {
-    now += 1000 / 30;
-    const r = g.update({ now, landmarks: makeHand({ pose: i % 8 === 4 ? 'index' : 'open', x: 0.5 + (i % 8 === 4 ? 0.05 : 0) }) });
-    if (r.status === 'index') rotated++;
-    g.tick(1 / 30);
-  }
-  if (rotated) fail('one-frame-index-ignored', `index frames=${rotated}`);
-  else pass('one-frame-index-ignored');
+  const r = run([still('fist', 400, { x: 0.35 }), move('fist', 800, 0.35, 0.65)], { fps: 15 });
+  check('slow-device-rotate', r.yaw < -0.5, `15fps yaw=${f3(r.yaw)}`);
+  const p = run([still('open', 2000)], { fps: 15 });
+  check('slow-device-palm-hold', p.events.length === 1 && p.events[0].t < 1.0, `15fps 觸發 ${p.events[0]?.t.toFixed(2)}s`);
 }
 
 const failed = results.filter((r) => !r.ok);

@@ -1,30 +1,47 @@
 /**
- * 手勢：握拳左右／上下移動＝旋轉模型（和只伸食指一樣）；張開手掌移動＝移動模型；
- * 張開手掌「停住」約 0.5 秒＝展開；握拳停住＝收合；捏合＝縮放。
- * 展開／收合要手停住才會累積，一移動就取消，避免和旋轉／移動衝突。
- * 座標都先換成「使用者在鏡像預覽裡看到的方向」：手往畫面左移＝模型往左轉。
+ * 手勢表（每個手勢只做一件事）：
+ * - 沒有「抓住」時（張開移動、半開、只伸食指、手放著）→ 模型完全不動；只伸食指＝休息。
+ * - ✊ 握拳穩定後移動 → 旋轉（手往畫面左＝往左轉）、上下＝傾斜。
+ * - 🤏 拇指＋食指先捏住，再張開／靠近 → 縮放（只有這個會縮放）。
+ * - ✌️ 食指＋中指（V）移動 → 平移。
+ * - 🖐 張開手掌停住 0.6 秒 → 切換展開／收合。手掌不做別的事；握拳停住不做事。
+ * 防抖：One Euro 濾波、黏性死區、200 ms 內 70% 姿勢投票、放開倒回 120 ms、無慣性。
+ * 所有門檻都用毫秒與「手掌大小」（手腕到中指根），不用幀數或像素。
+ * 座標先換成「使用者在鏡像預覽裡看到的方向」。
  */
 
-export const HOLD_S = 0.5;
-export const COOLDOWN_S = 0.8;
-export const VOTE_N = 6;
-export const VOTE_NEED = 4;
-export const YAW_GAIN = 5.5;
-export const PITCH_GAIN = 3.5;
-export const ROT_DEADZONE = 0.001;
-export const ROT_SMOOTH = 0.35;
-export const INERTIA_SMOOTH = 0.18; // 放開後速度朝 0 衰減（比跟隨時更慢，保留慣性）
-export const PINCH_MAX = 0.45;
+// --- 姿勢判定 ---
 export const CURL_RATIO = 1.1;
-export const STILL_R = 0.35;   // 手掌中心離錨點超過「手掌大小 × 此值」就算在移動
-export const PAN_SMOOTH = 0.45; // 手掌中心平滑（每 1/60 秒的追隨比例）
-export const PAN_DEADZONE = 0.0015;
-export const VEL_WIN_S = 0.3;  // 速度用最近 0.3 秒的位移估計（濾掉偵測抖動）
-export const MOVE_V = 0.4;    // 速度超過「每秒 0.4 個手掌大小」就算在移動（慢慢移也算）
-export const STILL_V = 0.25;  // 移動中：速度低於此值並維持 SETTLE_S 才算停下
-export const SETTLE_S = 0.2;   // 移動停下後要先穩定這麼久才重新開始累積
-export const FAST_N = 2;       // 食指／捏合要連續幾幀才切換（遲滯，避免一幀誤判）
-export const RELEASE_N = 3;    // 觸發後要換別的姿勢幾幀，同一姿勢才能再觸發
+export const PINCH_ENTER = 0.25;   // 拇指尖–食指尖距離 < 手掌大小 × 0.25 才算「捏住」
+export const PINCH_EXIT = 0.45;    // 縮放中：距離 > 0.45 且其他手指伸出，才算放開捏合
+export const VOTE_MS = 200;        // 姿勢投票視窗
+export const VOTE_RATIO = 0.7;     // 視窗內 ≥70% 一致才算穩定；否則＝none
+// --- 抓住（離合器）---
+export const GRAB_MS = 150;        // 姿勢穩定 150 ms 才抓住
+export const ANCHOR_MS = 100;      // 抓住後再等 100 ms 才定錨（握拳時手掌中心會跟著動）
+export const REWIND_MS = 120;      // 放開時倒回最後 120 ms 的動作（張開手會帶動手掌）
+// --- 對應 ---
+export const ROT_PER_W = 3.0;      // 旋轉：每 1 個畫面寬 3.0 rad
+export const TILT_PER_H = 2.0;     // 傾斜：每 1 個畫面高 2.0 rad（角度上限由畫面端限制）
+export const DEAD_HS = 0.04;       // 黏性死區：手掌大小 × 0.04
+export const ZOOM_C = 0.1;         // 縮放曲線：zoom = z0 × ((d + C) / (d0 + C))^K
+export const ZOOM_K = 1.2;
+export const ZOOM_DEADBAND = 0.06; // 捏合距離變化 < ±6% 不反應
+export const ZOOM_DB_C = 0.45;     // ±6% 以 (d + 0.45) 計：指尖幾乎相碰時距離小、雜訊相對大（實測靜止抖動最大偏差約 0.02 手掌，帶寬 0.03）
+// --- 停住切換 ---
+export const HOLD_MS = 600;
+export const HOLD_S = HOLD_MS / 1000;
+export const STILL_V = 0.25;       // 手掌速度 < 0.25 個手掌大小／秒才累積
+export const MOVE_V = 0.4;         // > 0.4 立刻歸零
+export const VEL_WIN_MS = 300;
+export const COOLDOWN_MS = 1000;
+export const COOLDOWN_S = COOLDOWN_MS / 1000;
+// --- 可信度 ---
+export const MIN_HS = 0.06;        // 手掌大小 < 0.06（太遠）→ 只提示
+export const MIN_SCORE = 0.6;      // 左右手分數 < 0.6 → 只提示
+// --- One Euro ---
+export const OE_MINCUTOFF = 1.0, OE_BETA = 5, OE_DCUTOFF = 1.0;
+export const OE_PINCH_MINCUTOFF = 0.6, OE_PINCH_BETA = 0.5; // 捏合距離（以手掌大小為單位）變化較小，速度項放小，免得指尖抖動被當成縮放
 
 const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const FINGERS = [
@@ -35,375 +52,264 @@ const FINGERS = [
 ];
 
 export function palmCenter(lm) {
-  return {
-    x: (lm[0].x + lm[5].x + lm[17].x) / 3,
-    y: (lm[0].y + lm[5].y + lm[17].y) / 3,
-  };
+  return { x: (lm[0].x + lm[5].x + lm[17].x) / 3, y: (lm[0].y + lm[5].y + lm[17].y) / 3 };
 }
-
-/** 食指指尖（旋轉用） */
 export function indexTip(lm) {
   if (!lm || !lm[8]) return null;
   return { x: lm[8].x, y: lm[8].y };
 }
-
+export function handSize(lm) { return D(lm[0], lm[9]) || 1e-3; }
 export function applyMirrorX(palm, { facing, camMode } = {}) {
   const mirrored = camMode === 'dual' || facing === 'user';
   if (!mirrored) return { x: palm.x, y: palm.y, mirrored: false };
   return { x: 1 - palm.x, y: palm.y, mirrored: true };
 }
 
-function isCurled(lm, f) {
-  return D(lm[f.tip], lm[0]) < D(lm[f.mcp], lm[0]) * CURL_RATIO;
-}
+function isCurled(lm, f) { return D(lm[f.tip], lm[0]) < D(lm[f.mcp], lm[0]) * CURL_RATIO; }
 function isExtended(lm, f) {
-  return D(lm[f.tip], lm[0]) > D(lm[f.pip], lm[0]) * 1.12
-    && D(lm[f.tip], lm[0]) > D(lm[f.mcp], lm[0]) * 1.15;
+  return D(lm[f.tip], lm[0]) > D(lm[f.pip], lm[0]) * 1.12 && D(lm[f.tip], lm[0]) > D(lm[f.mcp], lm[0]) * 1.15;
 }
 
 /**
- * 優先順序：pinch > index > fist > palm。
- * pinch：拇指與食指靠近（食指未捲進掌心，以免握拳被誤判）。
- * index：只伸食指。
- * fist：四指中至少三指捲曲（不理拇指）。
- * palm：四指都伸直。
+ * 單幀姿勢：pinch > v > index > fist > open，其他＝none。
+ * pinch：拇指尖與食指尖 < 手掌大小 × 0.25，且食指沒捲進掌心（握拳不算）。
+ * v：食指＋中指伸直、無名指＋小指捲曲。index：只伸食指。fist：≥3 指捲曲。open：四指伸直。
  */
 export function classifyPose(lm) {
-  if (!lm || lm.length < 21) {
-    return { g: 'none', pinchD: 0, nExt: 0, nCurled: 0, curled: [], ext: [] };
-  }
-  const size = D(lm[0], lm[9]) || 1e-3;
+  if (!lm || lm.length < 21) return { g: 'none', pinchD: 0, nExt: 0, nCurled: 0, curled: [], ext: [] };
+  const size = handSize(lm);
   const curled = FINGERS.map((f) => isCurled(lm, f));
   const ext = FINGERS.map((f) => isExtended(lm, f));
   const nCurled = curled.filter(Boolean).length;
   const nExt = ext.filter(Boolean).length;
   const pinchD = D(lm[4], lm[8]) / size;
-  const info = { pinchD, nExt, nCurled, curled, ext, thumbOut: D(lm[4], lm[17]) / size > 0.9 };
-
-  if (pinchD < PINCH_MAX && !curled[0]) return { g: 'pinch', ...info };
+  const info = { pinchD, nExt, nCurled, curled, ext, size };
+  if (pinchD < PINCH_ENTER && !curled[0]) return { g: 'pinch', ...info };
+  if (ext[0] && ext[1] && curled[2] && curled[3]) return { g: 'v', ...info };
   if (ext[0] && nExt === 1) return { g: 'index', ...info };
   if (nCurled >= 3) return { g: 'fist', ...info };
   if (nExt >= 4) return { g: 'open', ...info };
-  return { g: 'move', ...info };
+  return { g: 'none', ...info };
 }
 
-function majority(votes) {
-  if (!votes.length) return 'none';
-  const c = Object.create(null);
-  for (const g of votes) c[g] = (c[g] || 0) + 1;
-  const ranked = Object.entries(c).sort((a, b) => b[1] - a[1]);
-  const [best, n] = ranked[0];
-  if ((best === 'open' || best === 'fist') && n >= VOTE_NEED) return best;
-  return 'move';
+/** One Euro 濾波（Casiez 2012），t 為秒。 */
+export function oneEuro({ minCutoff = OE_MINCUTOFF, beta = OE_BETA, dCutoff = OE_DCUTOFF } = {}) {
+  let xPrev = null, dxPrev = 0, tPrev = 0;
+  const alpha = (cut, dt) => { const r = 2 * Math.PI * cut * dt; return r / (r + 1); };
+  return {
+    filter(x, t) {
+      if (xPrev == null) { xPrev = x; tPrev = t; dxPrev = 0; return x; }
+      const dt = Math.max(1e-3, t - tPrev);
+      const dx = (x - xPrev) / dt;
+      const edx = dxPrev + alpha(dCutoff, dt) * (dx - dxPrev);
+      const cut = minCutoff + beta * Math.abs(edx);
+      const out = xPrev + alpha(cut, dt) * (x - xPrev);
+      xPrev = out; dxPrev = edx; tPrev = t;
+      return out;
+    },
+    reset() { xPrev = null; dxPrev = 0; },
+  };
 }
 
-function smoothToward(cur, target, dt, rate) {
-  const k = 1 - Math.pow(1 - rate, Math.max(0, dt) * 60);
-  return cur + (target - cur) * k;
-}
+const GRAB_OF = { fist: 'rotate', v: 'pan', pinch: 'zoom' };
 
 export function createGestureMachine() {
+  const fx = oneEuro(), fy = oneEuro(), fd = oneEuro({ minCutoff: OE_PINCH_MINCUTOFF, beta: OE_PINCH_BETA });
   const s = {
-    pose: 'none',
+    hist: [],          // 最近 200 ms 的單幀姿勢 {t,g}
+    pose: 'none',      // 穩定姿勢
+    poseSince: 0,
     raw: 'none',
-    votes: [],
-    prevTip: null,
+    mode: null,        // 'rotate' | 'pan' | 'zoom' | null
+    grabAt: 0,         // 抓住的時間
+    anchored: false,
+    o: null,           // 黏性死區的輸出點
+    z0: 1, d0: 0, dOut: 0, zoomOut: null,
+    pdSum: 0, pdN: 0,  // 抓住到定錨之間的捏合距離平均（當縮放基準，避免取到單一雜訊值）
+    out: [],           // 抓住期間已輸出的動作 {t,dYaw,dPitch,dPanX,dPanY,zoom}
+    pendYaw: 0, pendPitch: 0,
+    ph: [],            // 手掌中心（濾波後）{t,x,y}，算速度
+    hold: 0, cooldownUntil: 0, latch: false,
     prevNow: 0,
-    hold: 0,
-    holdPose: null,
-    cooldownUntil: 0,
-    pinchRef: null,
-    velX: 0,
-    velY: 0,
-    targetVelX: 0,
-    targetVelY: 0,
-    indexLive: false,
     lastAction: '',
-    lastActionAt: 0,
-    nExt: 0,
-    nCurled: 0,
-    pinchD: 0,
-    yawKick: 0,      // 握拳剛開始移動時，把錨點到現在的位移一次補成旋轉
-    pitchKick: 0,
-    fastRaw: null,
-    fastN: 0,
-    sm: null,        // 平滑後的手掌中心
-    hist: [],        // 最近的平滑中心 {t,x,y}
-    anchor: null,    // 停住判定的錨點
-    moving: false,   // 張開手掌正在移動（移動模型）
-    stillFor: 0,
-    latch: null,     // 剛觸發過的姿勢：要先換姿勢才能再觸發
-    releaseN: 0,
   };
 
-  function resetAll({ keepInertia = false } = {}) {
-    s.pose = 'none';
-    s.raw = 'none';
-    s.votes = [];
-    s.prevTip = null;
-    s.prevNow = 0;
-    s.hold = 0;
-    s.holdPose = null;
-    s.pinchRef = null;
-    s.indexLive = false;
-    s.targetVelX = 0;
-    s.targetVelY = 0;
-    s.fastRaw = null;
-    s.fastN = 0;
-    s.sm = null;
-    s.hist = [];
-    s.anchor = null;
-    s.moving = false;
-    s.stillFor = 0;
-    // latch 不在這裡清：偵測偶爾掉一幀不算「放開」，由 update 計數
-    if (!keepInertia) {
-      s.velX = 0;
-      s.velY = 0;
+  function resetFilters() { fx.reset(); fy.reset(); fd.reset(); s.ph = []; }
+
+  /** 放開：倒回最後 REWIND_MS 的動作，模型停在原地。 */
+  function release(now, out) {
+    if (s.mode) {
+      const cut = now - REWIND_MS;
+      let zBefore = null, zAfter = false;
+      for (const e of s.out) {
+        if (e.t <= cut) { if (e.zoom != null) zBefore = e.zoom; continue; }
+        s.pendYaw -= e.dYaw || 0; s.pendPitch -= e.dPitch || 0;
+        out.dPanX -= e.dPanX || 0; out.dPanY -= e.dPanY || 0;
+        if (e.zoom != null) zAfter = true;
+      }
+      if (s.mode === 'zoom' && zAfter) out.zoomSet = zBefore != null ? zBefore : s.z0;
     }
+    s.mode = null; s.anchored = false; s.o = null; s.out = [];
   }
 
-  function snapshot(outExtra = {}) {
+  function snapshot(extra = {}) {
     return {
-      pose: s.pose,
-      raw: s.raw,
-      status: 'none',
-      dYaw: 0,
-      dPitch: 0,
-      dPanX: 0,
-      dPanY: 0,
-      moving: false,
-      zoom: 1,
-      charge: 0,
-      chargeLabel: null,
-      triggered: null,
-      lastAction: s.lastAction,
-      nExt: s.nExt,
-      nCurled: s.nCurled,
-      pinchD: s.pinchD,
-      hold: s.hold,
-      velX: s.velX,
-      velY: s.velY,
-      ...outExtra,
+      pose: s.pose, raw: s.raw, status: 'none', mode: s.mode,
+      dPanX: 0, dPanY: 0, zoomSet: null,
+      charge: 0, chargeLabel: null, triggered: null, lastAction: s.lastAction,
+      hold: s.hold, speed: 0, ...extra,
     };
   }
 
-  /** 每幀呼叫（約 60fps）：把速度平滑後換成角度增量，放開後帶慣性。 */
-  function tick(dt) {
-    if (!Number.isFinite(dt) || dt <= 0) return { dYaw: 0, dPitch: 0, velX: s.velX, velY: s.velY };
-    dt = Math.min(0.08, dt);
-    const rate = s.indexLive ? ROT_SMOOTH : INERTIA_SMOOTH;
-    s.velX = smoothToward(s.velX, s.targetVelX, dt, rate);
-    s.velY = smoothToward(s.velY, s.targetVelY, dt, rate);
-    if (!s.indexLive && Math.hypot(s.velX, s.velY) < 1e-4) {
-      s.velX = 0;
-      s.velY = 0;
-    }
-    const kx = s.yawKick, ky = s.pitchKick;
-    s.yawKick = 0; s.pitchKick = 0;
-    return { dYaw: s.velX * dt + kx, dPitch: s.velY * dt + ky, velX: s.velX, velY: s.velY };
+  /** 每幀呼叫：回傳累積的旋轉增量（沒有慣性）。 */
+  function tick() {
+    const r = { dYaw: s.pendYaw, dPitch: s.pendPitch };
+    s.pendYaw = 0; s.pendPitch = 0;
+    return r;
   }
 
-  function update({ now, landmarks, mirrored = false, ignore = false, zoom = 1, clampZ = (z) => z }) {
-    const dt = s.prevNow ? Math.max(0.016, Math.min(0.08, (now - s.prevNow) / 1000)) : 1 / 30;
-    // 停住計時用實際經過時間（偵測較慢的裝置也約 0.5 秒），但單次最多算 0.25 秒以免卡頓時瞬間觸發
-    const dtHold = s.prevNow ? Math.max(0.016, Math.min(0.25, (now - s.prevNow) / 1000)) : 1 / 30;
+  function vote(now, g) {
+    s.hist.push({ t: now, g });
+    while (s.hist.length > 1 && now - s.hist[0].t > VOTE_MS) s.hist.shift();
+    const c = Object.create(null);
+    for (const h of s.hist) c[h.g] = (c[h.g] || 0) + 1;
+    let best = 'none', n = 0;
+    for (const k in c) if (c[k] > n) { best = k; n = c[k]; }
+    const stable = n / s.hist.length >= VOTE_RATIO ? best : 'none';
+    if (stable !== s.pose) { s.pose = stable; s.poseSince = now; }
+    return s.pose;
+  }
+
+  function update({ now, landmarks, mirrored = false, ignore = false, zoom = 1, clampZ = (z) => z, score = 1 }) {
     const out = snapshot({ zoom });
+    const t = now / 1000;
+    const dtHold = s.prevNow ? Math.min(250, Math.max(0, now - s.prevNow)) : 33;
+    s.prevNow = now;
+    if (s.latch && s.pose !== 'open') s.latch = false;
 
     if (!landmarks) {
-      resetAll({ keepInertia: true });
-      if (s.latch && ++s.releaseN >= RELEASE_N) { s.latch = null; s.releaseN = 0; }
-      s.prevNow = now;
-      out.pose = 'none';
-      out.raw = 'none';
-      out.status = 'none';
+      release(now, out);
+      resetFilters();
+      s.hist = []; s.pose = 'none'; s.raw = 'none'; s.hold = 0; s.latch = false;
+      out.pose = 'none'; out.raw = 'none'; out.status = 'none';
+      return out;
+    }
+    const hs = handSize(landmarks);
+    if (hs < MIN_HS || (Number.isFinite(score) && score < MIN_SCORE)) {
+      release(now, out);
+      resetFilters();
+      s.hist = []; s.pose = 'none'; s.hold = 0;
+      out.status = 'far';
       return out;
     }
 
     const cls = classifyPose(landmarks);
     s.raw = cls.g;
-    s.nExt = cls.nExt;
-    s.nCurled = cls.nCurled;
-    s.pinchD = cls.pinchD;
-    out.raw = cls.g;
-    out.nExt = cls.nExt;
-    out.nCurled = cls.nCurled;
-    out.pinchD = cls.pinchD;
-
-    // 旋轉／捏合：看到姿態立刻生效，不走多數決。張開／握拳才投票。
-    // 食指／捏合要連續 FAST_N 幀才切過去（已在該姿勢則立即沿用）
-    let pose;
-    if (cls.g === 'pinch' || cls.g === 'index') {
-      s.fastN = s.fastRaw === cls.g ? s.fastN + 1 : 1;
-      s.fastRaw = cls.g;
-      if (s.fastN >= FAST_N || s.pose === cls.g) { pose = cls.g; s.votes = []; }
-      else pose = 'move';
-    } else {
-      s.fastRaw = null;
-      s.fastN = 0;
-      s.votes.push(cls.g === 'open' || cls.g === 'fist' ? cls.g : 'move');
-      if (s.votes.length > VOTE_N) s.votes.shift();
-      pose = majority(s.votes);
-    }
-    s.pose = pose;
+    out.raw = cls.g; out.pinchD = cls.pinchD; out.nExt = cls.nExt; out.nCurled = cls.nCurled;
+    const pose = vote(now, cls.g);
     out.pose = pose;
-    const rawCat = cls.g === 'open' || cls.g === 'fist' ? cls.g : 'other';
-    if (s.latch) {
-      if (rawCat !== s.latch) { s.releaseN += 1; if (s.releaseN >= RELEASE_N) { s.latch = null; s.releaseN = 0; } }
-      else s.releaseN = 0;
-    }
 
-    // 平滑後的手掌中心（已處理鏡像），用來判斷移動／停住
     let pc = palmCenter(landmarks);
     if (mirrored) pc = { x: 1 - pc.x, y: pc.y };
-    const prevSm = s.sm;
-    if (!s.sm) s.sm = { x: pc.x, y: pc.y };
-    else {
-      const k = 1 - Math.pow(1 - PAN_SMOOTH, dt * 60);
-      s.sm = { x: s.sm.x + (pc.x - s.sm.x) * k, y: s.sm.y + (pc.y - s.sm.y) * k };
+    const p = { x: fx.filter(pc.x, t), y: fy.filter(pc.y, t) };
+    const pd = fd.filter(cls.pinchD, t);
+    s.ph.push({ t: now, x: p.x, y: p.y });
+    while (s.ph.length > 2 && now - s.ph[1].t >= VEL_WIN_MS) s.ph.shift();
+    const h0 = s.ph[0];
+    const speed = Math.hypot(p.x - h0.x, p.y - h0.y) / Math.max(0.033, (now - h0.t) / 1000) / hs;
+    out.speed = speed;
+
+    if (ignore) { release(now, out); s.hold = 0; out.status = pose === 'none' ? 'none' : pose; return out; }
+
+    // --- 放開條件（遲滯：混雜姿勢 none 不放開）---
+    if (s.mode) {
+      const want = s.mode === 'rotate' ? 'fist' : s.mode === 'pan' ? 'v' : 'pinch';
+      let drop = pose !== 'none' && pose !== want;
+      if (s.mode === 'zoom') {
+        // 張開拇指食指會被判成 index／none：仍在縮放；張開整隻手、V、握拳才放開
+        drop = pose === 'open' || pose === 'v' || pose === 'fist'
+          || (pd > PINCH_EXIT && cls.nExt >= 3);
+      }
+      if (drop) release(now, out);
     }
-    const handSize = Math.hypot(landmarks[0].x - landmarks[9].x, landmarks[0].y - landmarks[9].y) || 0.15;
-    s.hist.push({ t: now, x: s.sm.x, y: s.sm.y });
-    while (s.hist.length > 2 && now - s.hist[1].t >= VEL_WIN_S * 1000) s.hist.shift();
-    const h0 = s.hist[0], win = Math.max(dt, (now - h0.t) / 1000);
-    const vel = Math.hypot(s.sm.x - h0.x, s.sm.y - h0.y) / win / handSize; // 每秒幾個手掌大小
-    out.speed = vel;
 
-    let tip = indexTip(landmarks) || palmCenter(landmarks);
-    if (mirrored) tip = { x: 1 - tip.x, y: tip.y };
+    // --- 抓住 ---
+    if (!s.mode && GRAB_OF[pose] && now - s.poseSince >= GRAB_MS) {
+      s.mode = GRAB_OF[pose]; s.grabAt = now; s.anchored = false; s.out = []; s.pdSum = 0; s.pdN = 0;
+    }
 
-    if (ignore) {
+    if (s.mode) {
       s.hold = 0;
-      s.holdPose = null;
-      s.indexLive = false;
-      s.targetVelX = 0;
-      s.targetVelY = 0;
-      s.prevTip = tip;
-      s.prevNow = now;
-      out.status = pose === 'none' ? 'none' : pose;
-      return out;
-    }
-
-    const cooling = now < s.cooldownUntil;
-
-    if (pose === 'pinch') {
-      s.hold = 0;
-      s.holdPose = null;
-      s.indexLive = false;
-      s.targetVelX = 0;
-      s.targetVelY = 0;
-      s.prevTip = tip;
-      s.prevNow = now;
-      if (!s.pinchRef) s.pinchRef = { d: Math.max(0.12, cls.pinchD), z: zoom };
-      out.zoom = clampZ(s.pinchRef.z * Math.pow(Math.max(0.05, cls.pinchD) / s.pinchRef.d, 0.9));
-      out.status = 'pinch';
-      return out;
-    }
-    s.pinchRef = null;
-
-    if (pose === 'index') {
-      s.hold = 0;
-      s.holdPose = null;
-      s.indexLive = true;
-      const dx = s.prevTip ? tip.x - s.prevTip.x : 0;
-      const dy = s.prevTip ? tip.y - s.prevTip.y : 0;
-      s.prevTip = tip;
-      s.prevNow = now;
-      const lx = Math.abs(dx) > ROT_DEADZONE ? dx : 0;
-      const ly = Math.abs(dy) > ROT_DEADZONE ? dy : 0;
-      s.targetVelX = (lx / dt) * YAW_GAIN;
-      s.targetVelY = (ly / dt) * PITCH_GAIN;
-      out.status = 'index';
-      out.velX = s.targetVelX;
-      out.velY = s.targetVelY;
-      return out;
-    }
-
-    // 離開食指：目標速度歸零，tick 以慣性把剩餘速度帶完
-    s.indexLive = false;
-    s.targetVelX = 0;
-    s.targetVelY = 0;
-    s.prevTip = tip;
-    s.prevNow = now;
-
-    const want = (pose === 'open' || pose === 'fist') ? pose : null;
-    if (!want) { s.anchor = null; s.moving = false; s.stillFor = 0; }
-    else {
-      if (!s.anchor) { s.anchor = { ...s.sm }; s.stillFor = 0; }
-      if (!s.moving) {
-        const off = Math.hypot(s.sm.x - s.anchor.x, s.sm.y - s.anchor.y);
-        if (off > handSize * STILL_R || (vel > MOVE_V && now - h0.t >= VEL_WIN_S * 500)) {
-          // 開始移動：取消展開／收合的累積
-          s.moving = true;
-          s.stillFor = 0;
-          s.latch = null; // 移動過再停住＝新的意圖，可再觸發
-          // 已累積的位移一次補上：握拳＝旋轉，張開手掌＝移動模型
-          const ox = s.sm.x - s.anchor.x, oy = s.sm.y - s.anchor.y;
-          if (want === 'fist') { s.yawKick += ox * YAW_GAIN; s.pitchKick += oy * PITCH_GAIN; }
-          else { out.dPanX = ox; out.dPanY = oy; }
-        }
-      } else {
-        const dx = prevSm ? s.sm.x - prevSm.x : 0, dy = prevSm ? s.sm.y - prevSm.y : 0;
-        const lx = Math.abs(dx) > PAN_DEADZONE ? dx : 0, ly = Math.abs(dy) > PAN_DEADZONE ? dy : 0;
-        if (want === 'fist') {
-          // 握拳移動＝旋轉：和只伸食指同一套增益與慣性
-          s.indexLive = true;
-          s.targetVelX = (lx / dt) * YAW_GAIN;
-          s.targetVelY = (ly / dt) * PITCH_GAIN;
-          out.velX = s.targetVelX;
-          out.velY = s.targetVelY;
+      if (!s.anchored) { s.pdSum += pd; s.pdN += 1; }
+      const anchoredNow = !s.anchored && now - s.grabAt >= ANCHOR_MS;
+      if (anchoredNow) {
+        s.anchored = true; s.o = { ...p };
+        if (s.mode === 'zoom') { const d = s.pdSum / s.pdN; s.z0 = zoom; s.d0 = d; s.dOut = d; s.zoomOut = zoom; }
+      }
+      // 只在「確實是抓住姿勢」的幀輸出（轉換中的幀不動）
+      const rawOk = s.mode === 'rotate' ? cls.g === 'fist'
+        : s.mode === 'pan' ? cls.g === 'v'
+        : (cls.g === 'pinch' || cls.g === 'index' || (cls.curled[1] && cls.curled[2]));
+      if (s.anchored && !anchoredNow && rawOk) {
+        const e = { t: now };
+        if (s.mode === 'zoom') {
+          if (Math.abs(pd - s.dOut) / (s.dOut + ZOOM_DB_C) > ZOOM_DEADBAND) {
+            s.dOut = pd;
+            const z = clampZ(s.z0 * Math.pow((pd + ZOOM_C) / (s.d0 + ZOOM_C), ZOOM_K));
+            s.zoomOut = z; out.zoomSet = z; e.zoom = z;
+          }
         } else {
-          out.dPanX = lx;
-          out.dPanY = ly;
+          const dz = DEAD_HS * hs;
+          const dx = p.x - s.o.x, dy = p.y - s.o.y, dist = Math.hypot(dx, dy);
+          if (dist > dz) {
+            const k = (dist - dz) / dist;
+            const mx = dx * k, my = dy * k;
+            s.o = { x: s.o.x + mx, y: s.o.y + my };
+            if (s.mode === 'rotate') {
+              e.dYaw = mx * ROT_PER_W; e.dPitch = my * TILT_PER_H;
+              s.pendYaw += e.dYaw; s.pendPitch += e.dPitch;
+            } else {
+              e.dPanX = mx; e.dPanY = my;
+              out.dPanX += mx; out.dPanY += my;
+            }
+          }
         }
-        s.stillFor = vel < STILL_V ? s.stillFor + dtHold : 0;
-        if (s.stillFor >= SETTLE_S) { s.moving = false; s.anchor = { ...s.sm }; s.stillFor = 0; }
+        s.out.push(e);
+        while (s.out.length > 1 && now - s.out[0].t > 1000) s.out.shift();
       }
-      if (s.moving) { s.hold = 0; s.holdPose = null; }
-    }
-    out.moving = s.moving;
-
-    const canHold = want && !cooling && !s.moving && s.latch !== want;
-    if (canHold) {
-      if (s.holdPose === want) s.hold += dtHold;
-      else { s.holdPose = want; s.hold = dtHold; }
-    } else {
-      s.hold = 0;
-      s.holdPose = null;
+      out.mode = s.mode;
+      out.status = s.anchored ? s.mode : 'grab';
+      return out;
     }
 
-    if (canHold && s.hold > 0) {
-      out.charge = Math.min(1, s.hold / HOLD_S);
-      out.chargeLabel = want === 'open' ? '展開' : '收合';
-      out.status = want === 'open' ? 'chargeOpen' : 'chargeFist';
-      if (s.hold >= HOLD_S) {
-        out.triggered = want === 'open' ? 'explode' : 'collapse';
-        s.lastAction = out.triggered;
-        s.lastActionAt = now;
-        s.hold = 0;
-        s.holdPose = null;
-        s.votes = [];
-        s.latch = want;
-        s.releaseN = 0;
-        s.cooldownUntil = now + COOLDOWN_S * 1000;
-        out.charge = 0;
-        out.chargeLabel = null;
-        out.status = want;
-        out.lastAction = s.lastAction;
+    // --- 張開手掌停住 → 切換展開／收合 ---
+    const cooling = now < s.cooldownUntil;
+    if (pose === 'open' && !cooling && !s.latch) {
+      if (speed > MOVE_V) s.hold = 0;
+      else if (speed < STILL_V) s.hold += dtHold;
+      out.hold = s.hold;
+      if (s.hold > 0) {
+        out.charge = Math.min(1, s.hold / HOLD_MS);
+        out.chargeLabel = '切換';
+        out.status = 'chargeOpen';
+      } else out.status = 'open';
+      if (s.hold >= HOLD_MS) {
+        out.triggered = 'toggle';
+        s.lastAction = 'toggle'; out.lastAction = 'toggle';
+        s.hold = 0; s.latch = true; s.cooldownUntil = now + COOLDOWN_MS;
+        out.charge = 0; out.chargeLabel = null; out.status = 'open';
       }
-    } else if (s.moving) {
-      out.status = want === 'fist' ? 'rotate' : 'pan';
-    } else {
-      out.status = pose === 'none' ? 'none' : pose;
+      return out;
     }
-
-    out.hold = s.hold;
+    s.hold = 0;
+    out.status = pose === 'index' ? 'rest' : pose === 'open' ? 'open' : pose === 'none' ? 'idle' : 'grab';
     return out;
   }
 
   return {
     update,
     tick,
-    reset: () => resetAll({ keepInertia: false }),
-    getState: () => ({ ...s, votes: s.votes.slice() }),
+    reset: () => { s.mode = null; s.out = []; s.o = null; s.anchored = false; s.hist = []; s.pose = 'none'; s.hold = 0; s.pendYaw = 0; s.pendPitch = 0; resetFilters(); },
+    getState: () => ({ ...s, hist: s.hist.slice() }),
   };
 }

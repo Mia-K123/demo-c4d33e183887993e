@@ -239,7 +239,7 @@ function frame(now, xrFrame) {
     for (const gr of Object.values(groups)) if (gr.el) gr.el.style.opacity = 0;
   } else {
     pivot.rotation.y = state.yaw;
-    // 張開手掌移動：平移模型（只在展示模式）
+    // ✌️ V 字移動：平移模型（只在展示模式）
     const panOn = (state.appMode || 'demo') === 'demo';
     state.panX += ((panOn ? state.tPanX : 0) - state.panX) * rotK;
     state.panY += ((panOn ? state.tPanY : 0) - state.panY) * rotK;
@@ -1959,26 +1959,27 @@ function detect(now) {
   const lm = noteInfer(t0, now, res);
   drawHand(lm);
   const mirrored = state.camMode === 'dual' || state.facing === 'user';
+  const hd = res?.handedness?.[0]?.[0] || res?.handednesses?.[0]?.[0];
   const r = gesture.update({
     now, landmarks: lm || null, mirrored,
     ignore: now < ignoreGesturesUntil,
     zoom: state.tZoom, clampZ,
+    score: hd && Number.isFinite(hd.score) ? hd.score : 1,
   });
-  if (r.status === 'pinch') state.tZoom = r.zoom;
+  if (r.zoomSet != null) state.tZoom = r.zoomSet;
   if ((r.dPanX || r.dPanY) && state.appMode === 'demo') {
     // 限制在畫面內：最多移到畫面寬／高約 1/3 處
     const limX = Math.min(state.panLimit || 1.5, state.viewW * 0.33), limY = Math.min(state.panLimit || 1.5, state.viewH * 0.28);
     state.tPanX = Math.max(-limX, Math.min(limX, state.tPanX + r.dPanX * state.viewW));
     state.tPanY = Math.max(-limY, Math.min(limY, state.tPanY - r.dPanY * state.viewH));
   }
+  // 張開手掌停住＝切換：展示模式切換展開／收合，組裝模式＝下一步
   if (state.appMode === 'assembly') {
-    if (r.triggered === 'explode') assembly?.next();
-    else if (r.triggered === 'collapse') assembly?.prev();
-    if (r.chargeLabel === '展開') r.chargeLabel = '下一步';
-    else if (r.chargeLabel === '收合') r.chargeLabel = '上一步';
+    if (r.triggered === 'toggle') assembly?.next();
+    if (r.chargeLabel) r.chargeLabel = '下一步';
   } else {
-    if (r.triggered === 'explode') setTarget(1);
-    else if (r.triggered === 'collapse') setTarget(0);
+    if (r.triggered === 'toggle') setTarget(state.target ? 0 : 1);
+    if (r.chargeLabel) r.chargeLabel = state.target ? '收合' : '展開';
   }
   updateChargeUI(r);
   setStatus(r.status);
@@ -1986,6 +1987,7 @@ function detect(now) {
   // 測試用：最近 300 次偵測的狀態序列（確認展開前一定先經過「停住累積」）
   (state.gHist ||= []).push([r.status, r.triggered || '', +(r.charge || 0).toFixed(2), Date.now()]); if (state.gHist.length > 300) state.gHist.shift();
   state.gSpeed = r.speed;
+  state.gMode = r.mode;
   state.gCharge = r.charge;
   state.gHold = r.hold;
   state.gPose = r.pose;
@@ -1996,14 +1998,15 @@ function gestureLegend() {
   const asm = state.appMode === 'assembly';
   return {
     none: ['✋', '請把手放進畫面'],
-    open: ['🖐️', asm ? '張開手掌停住：下一步' : '張開手掌移動＝移動模型・停住＝展開'],
-    fist: ['✊', asm ? '握拳停住：上一步' : '握拳左右移＝旋轉・停住＝收合'],
-    pan: ['🖐️', asm ? '手停住才會切換步驟' : '移動模型中（手掌停住約 0.5 秒＝展開）'],
-    rotate: ['✊', asm ? '旋轉中（手停住才會切換步驟）' : '旋轉中（握拳停住約 0.5 秒＝收合）'],
-    index: ['☝️', '只伸食指並移動：旋轉'],
-    pinch: ['🤏', '捏合：縮放'],
-    chargeOpen: ['🖐️', asm ? '停住…下一步' : '停住…展開'],
-    chargeFist: ['✊', asm ? '停住…上一步' : '停住…收合'],
+    idle: ['✋', '沒有抓住：模型不動'],
+    far: ['🔍', '手太遠或看不清楚，請靠近一點'],
+    open: ['🖐️', asm ? '張開手掌停住 0.6 秒：下一步' : (state.target ? '張開手掌停住 0.6 秒：收合' : '張開手掌停住 0.6 秒：展開')],
+    rest: ['☝️', '休息中：模型不動'],
+    grab: ['✊', '抓住中…'],
+    rotate: ['✊', '旋轉中（張開手＝放開）'],
+    pan: ['✌️', '平移中（換手勢＝放開）'],
+    zoom: ['🤏', '縮放中（張開手＝放開）'],
+    chargeOpen: ['🖐️', asm ? '停住…下一步' : (state.target ? '停住…收合' : '停住…展開')],
     nocam: ['👆', asm ? '觸控：拖曳旋轉、雙指縮放、左右滑切步驟' : '觸控模式：拖曳旋轉・雙指縮放・點兩下展開'],
   };
 }
@@ -2011,7 +2014,7 @@ function setStatus(g) {
   const GEST = gestureLegend();
   const key = GEST[g] ? g : 'none';
   const [i, txt] = GEST[key];
-  if (state.gesture === key && key !== 'nocam' && key !== 'chargeOpen' && key !== 'chargeFist' && $('#gtxt')?.textContent === txt) return;
+  if (state.gesture === key && key !== 'nocam' && key !== 'chargeOpen' && $('#gtxt')?.textContent === txt) return;
   state.gesture = key;
   $('#gico').textContent = i;
   $('#gtxt').textContent = txt;
