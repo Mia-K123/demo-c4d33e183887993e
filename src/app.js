@@ -239,7 +239,7 @@ function frame(now, xrFrame) {
     for (const gr of Object.values(groups)) if (gr.el) gr.el.style.opacity = 0;
   } else {
     pivot.rotation.y = state.yaw;
-    // ✌️ V 字移動：平移模型（只在展示模式）
+    // ☝️ 一根手指上下移動：平移模型（只在展示模式）
     const panOn = (state.appMode || 'demo') === 'demo';
     state.panX += ((panOn ? state.tPanX : 0) - state.panX) * rotK;
     state.panY += ((panOn ? state.tPanY : 0) - state.panY) * rotK;
@@ -2001,10 +2001,11 @@ function gestureLegend() {
     idle: ['✋', '沒有抓住：模型不動'],
     far: ['🔍', '手太遠或看不清楚，請靠近一點'],
     open: ['🖐️', asm ? '張開手掌停住 0.1 秒：下一步' : (state.target ? '張開手掌停住 0.1 秒：收合' : '張開手掌停住 0.1 秒：展開')],
-    rest: ['☝️', '休息中：模型不動'],
-    grab: ['✊', '抓住中…'],
-    rotate: ['✊', '旋轉中（張開手＝放開）'],
-    pan: ['✌️', '平移中（換手勢＝放開）'],
+    rest: ['✊', '休息中：模型不動'],
+    grab: ['☝️', '抓住中…'],
+    finger: ['☝️', asm ? '一根手指：左右移動＝旋轉' : '一根手指：左右＝旋轉、上下＝平移'],
+    rotate: ['☝️', '左右移動：旋轉中（換手勢＝放開）'],
+    pan: ['☝️', asm ? '組裝模式只能左右旋轉' : '上下移動：平移中（換手勢＝放開）'],
     zoom: ['🤏', '縮放中（張開手＝放開）'],
     chargeOpen: ['🖐️', asm ? '停住…下一步' : (state.target ? '停住…收合' : '停住…展開')],
     nocam: ['👆', asm ? '觸控：拖曳旋轉、雙指縮放、左右滑切步驟' : '觸控模式：拖曳旋轉・雙指縮放・點兩下展開'],

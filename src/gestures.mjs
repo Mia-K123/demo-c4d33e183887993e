@@ -1,12 +1,12 @@
 /**
  * 手勢表（每個手勢只做一件事）：
- * - 沒有「抓住」時（張開移動、半開、只伸食指、手放著）→ 模型完全不動；只伸食指＝休息。
- * - ✊ 握拳穩定後移動 → 旋轉（手往畫面左＝往左轉）、上下＝傾斜。
+ * - 沒有「抓住」時（張開移動、半開、握拳、V、手放著）→ 模型完全不動；握拳、V＝休息。
+ * - ☝️ 一根手指（食指朝上、其他手指彎起）穩定後移動：
+ *   左右 → 旋轉（手往畫面左＝往左轉）；上下 → 平移（上下）。
+ *   軸鎖定：一筆先動超過畫面 0.02 才決定主軸，之後只動那一軸；手指停住或換手勢才解鎖。
  * - 🤏 拇指＋食指先捏住，再張開／靠近 → 縮放（只有這個會縮放）。
- * - ✌️ 食指＋中指（V）移動 → 平移。
- * - 🖐 張開手掌停住 0.6 秒 → 切換展開／收合。手掌不做別的事；握拳停住不做事。
- * 防抖：One Euro 濾波、黏性死區、200 ms 內 70% 姿勢投票、放開倒回 120 ms、無慣性。
- * 所有門檻都用毫秒與「手掌大小」（手腕到中指根），不用幀數或像素。
+ * - 🖐 張開手掌停住 0.1 秒 → 切換展開／收合（組裝模式＝下一步）。
+ * 防抖：One Euro 濾波、200 ms 內 70% 姿勢投票、姿勢遲滯、放開倒回 120 ms、無慣性。
  * 座標先換成「使用者在鏡像預覽裡看到的方向」。
  */
 
@@ -14,6 +14,7 @@
 export const CURL_RATIO = 1.1;
 export const PINCH_ENTER = 0.25;   // 拇指尖–食指尖距離 < 手掌大小 × 0.25 才算「捏住」
 export const PINCH_EXIT = 0.45;    // 縮放中：距離 > 0.45 且其他手指伸出，才算放開捏合
+export const PINCH_FROM_FINGER = 0.15; // 一根手指狀態下要更靠近（< 0.15）才改判捏合（遲滯）
 export const VOTE_MS = 200;        // 姿勢投票視窗
 export const VOTE_RATIO = 0.7;     // 視窗內 ≥70% 一致才算穩定；否則＝none
 // --- 抓住（離合器）---
@@ -22,7 +23,10 @@ export const ANCHOR_MS = 100;      // 抓住後再等 100 ms 才定錨（握拳�
 export const REWIND_MS = 120;      // 放開時倒回最後 120 ms 的動作（張開手會帶動手掌）
 // --- 對應 ---
 export const ROT_PER_W = 3.0;      // 旋轉：每 1 個畫面寬 3.0 rad
-export const TILT_PER_H = 2.0;     // 傾斜：每 1 個畫面高 2.0 rad（角度上限由畫面端限制）
+export const TILT_PER_H = 2.0;     // （保留常數；一根手指上下改為平移，不再傾斜）
+export const AXIS_DEAD = 0.02;     // 一筆先動超過畫面寬／高 0.02 才決定主軸
+export const FINGER_STOP_V = 0.4;  // 手掌速度 < 0.4 手掌大小／秒…
+export const FINGER_STOP_MS = 150; // …持續 150 ms＝手指停住 → 解鎖，下一筆重新決定主軸
 export const DEAD_HS = 0.04;       // 黏性死區：手掌大小 × 0.04
 export const ZOOM_C = 0.1;         // 縮放曲線：zoom = z0 × ((d + C) / (d0 + C))^K
 export const ZOOM_K = 1.2;
@@ -40,7 +44,7 @@ export const VEL_WIN_MS = 300;
 export const COOLDOWN_MS = 700;    // 切換後 0.7 秒冷卻；同一次停住只觸發一次，手掌離開才重新武裝
 export const COOLDOWN_S = COOLDOWN_MS / 1000;
 export const REARM_MS = 100;       // 手掌離開＝原始分類連續 0.1 秒不是張開手掌（或手離開畫面）
-// 握拳／V／捏合放開後也冷卻 0.7 秒：張手放開旋轉時不會順便切換
+// 一根手指／捏合放開後也冷卻 0.7 秒：張手放開旋轉時不會順便切換
 // --- 可信度 ---
 export const MIN_HS = 0.06;        // 手掌大小 < 0.06（太遠）→ 只提示
 export const MIN_SCORE = 0.6;      // 左右手分數 < 0.6 → 只提示
@@ -89,9 +93,12 @@ export function classifyPose(lm) {
   const nExt = ext.filter(Boolean).length;
   const pinchD = D(lm[4], lm[8]) / size;
   const info = { pinchD, nExt, nCurled, curled, ext, size };
+  // 一根手指：寬鬆（食指伸直、其他三指都沒伸直）給遲滯用；進入要再加「其他三指至少兩指彎起」
+  // （真實指向時中指常只半彎，實測照片：伸 1、彎 2）
+  info.indexLoose = ext[0] && !ext[1] && !ext[2] && !ext[3];
   if (pinchD < PINCH_ENTER && !curled[0]) return { g: 'pinch', ...info };
   if (ext[0] && ext[1] && curled[2] && curled[3]) return { g: 'v', ...info };
-  if (ext[0] && nExt === 1) return { g: 'index', ...info };
+  if (info.indexLoose && curled[1] + curled[2] + curled[3] >= 2) return { g: 'index', ...info };
   if (nCurled >= 3) return { g: 'fist', ...info };
   if (nExt >= 4) return { g: 'open', ...info };
   return { g: 'none', ...info };
@@ -116,7 +123,7 @@ export function oneEuro({ minCutoff = OE_MINCUTOFF, beta = OE_BETA, dCutoff = OE
   };
 }
 
-const GRAB_OF = { fist: 'rotate', v: 'pan', pinch: 'zoom' };
+const GRAB_OF = { index: 'finger', pinch: 'zoom' }; // 握拳、V 不再抓住（休息）
 
 export function createGestureMachine() {
   const fx = oneEuro(), fy = oneEuro(), fd = oneEuro({ minCutoff: OE_PINCH_MINCUTOFF, beta: OE_PINCH_BETA });
@@ -125,7 +132,8 @@ export function createGestureMachine() {
     pose: 'none',      // 穩定姿勢
     poseSince: 0,
     raw: 'none',
-    mode: null,        // 'rotate' | 'pan' | 'zoom' | null
+    mode: null,        // 'finger' | 'zoom' | null
+    axis: null, so: null, lp: null, stillSince: null, // 一根手指：鎖定軸、這一筆起點、上一點、停住起點
     grabAt: 0,         // 抓住的時間
     anchored: false,
     o: null,           // 黏性死區的輸出點
@@ -155,7 +163,7 @@ export function createGestureMachine() {
       }
       if (s.mode === 'zoom' && zAfter) out.zoomSet = zBefore != null ? zBefore : s.z0;
     }
-    s.mode = null; s.anchored = false; s.o = null; s.out = [];
+    s.mode = null; s.anchored = false; s.o = null; s.out = []; s.axis = null; s.so = null; s.lp = null; s.stillSince = null;
   }
 
   function snapshot(extra = {}) {
@@ -209,6 +217,9 @@ export function createGestureMachine() {
     }
 
     const cls = classifyPose(landmarks);
+    // 遲滯：已是一根手指時，其他手指沒伸直就維持；拇指要更靠近（< 0.15）才改判捏合
+    if ((s.pose === 'index' || s.mode === 'finger') && cls.g !== 'index' && cls.indexLoose
+      && !(cls.g === 'pinch' && cls.pinchD < PINCH_FROM_FINGER)) cls.g = 'index';
     s.raw = cls.g;
     out.raw = cls.g; out.pinchD = cls.pinchD; out.nExt = cls.nExt; out.nCurled = cls.nCurled;
     const pose = vote(now, cls.g);
@@ -243,7 +254,7 @@ export function createGestureMachine() {
 
     // --- 放開條件（遲滯：混雜姿勢 none 不放開）---
     if (s.mode) {
-      const want = s.mode === 'rotate' ? 'fist' : s.mode === 'pan' ? 'v' : 'pinch';
+      const want = s.mode === 'finger' ? 'index' : 'pinch';
       let drop = pose !== 'none' && pose !== want;
       if (s.mode === 'zoom') {
         // 張開拇指食指會被判成 index／none：仍在縮放；張開整隻手、V、握拳才放開
@@ -263,12 +274,11 @@ export function createGestureMachine() {
       if (!s.anchored) { s.pdSum += pd; s.pdN += 1; }
       const anchoredNow = !s.anchored && now - s.grabAt >= ANCHOR_MS;
       if (anchoredNow) {
-        s.anchored = true; s.o = { ...p };
+        s.anchored = true; s.o = { ...p }; s.so = { ...p }; s.axis = null; s.stillSince = null;
         if (s.mode === 'zoom') { const d = s.pdSum / s.pdN; s.z0 = zoom; s.d0 = d; s.dOut = d; s.zoomOut = zoom; }
       }
       // 只在「確實是抓住姿勢」的幀輸出（轉換中的幀不動）
-      const rawOk = s.mode === 'rotate' ? cls.g === 'fist'
-        : s.mode === 'pan' ? cls.g === 'v'
+      const rawOk = s.mode === 'finger' ? cls.g === 'index'
         : (cls.g === 'pinch' || cls.g === 'index' || (cls.curled[1] && cls.curled[2]));
       if (s.anchored && !anchoredNow && rawOk) {
         const e = { t: now };
@@ -279,26 +289,30 @@ export function createGestureMachine() {
             s.zoomOut = z; out.zoomSet = z; e.zoom = z;
           }
         } else {
-          const dz = DEAD_HS * hs;
-          const dx = p.x - s.o.x, dy = p.y - s.o.y, dist = Math.hypot(dx, dy);
-          if (dist > dz) {
-            const k = (dist - dz) / dist;
-            const mx = dx * k, my = dy * k;
-            s.o = { x: s.o.x + mx, y: s.o.y + my };
-            if (s.mode === 'rotate') {
-              e.dYaw = mx * ROT_PER_W; e.dPitch = my * TILT_PER_H;
-              s.pendYaw += e.dYaw; s.pendPitch += e.dPitch;
+          // 一根手指：軸鎖定。停住 150 ms 解鎖並把起點移到目前位置（靜止抖動不會累積成一筆）
+          if (palmV < FINGER_STOP_V) { if (s.stillSince == null) s.stillSince = now; } else s.stillSince = null;
+          const stopped = s.stillSince != null && now - s.stillSince >= FINGER_STOP_MS;
+          if (stopped) { s.axis = null; s.so = { ...p }; }
+          if (!s.axis) {
+            const dx = p.x - s.so.x, dy = p.y - s.so.y;
+            if (Math.max(Math.abs(dx), Math.abs(dy)) > AXIS_DEAD) { s.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y'; s.lp = { ...p }; }
+          } else {
+            if (s.axis === 'x') {
+              const m = p.x - s.lp.x;
+              e.dYaw = m * ROT_PER_W; s.pendYaw += e.dYaw;
             } else {
-              e.dPanX = mx; e.dPanY = my;
-              out.dPanX += mx; out.dPanY += my;
+              const m = p.y - s.lp.y;
+              e.dPanY = m; out.dPanY += m;
             }
+            s.lp = { ...p };
           }
         }
         s.out.push(e);
         while (s.out.length > 1 && now - s.out[0].t > 1000) s.out.shift();
       }
       out.mode = s.mode;
-      out.status = s.anchored ? s.mode : 'grab';
+      out.status = !s.anchored ? 'grab' : s.mode === 'finger' ? (s.axis === 'x' ? 'rotate' : s.axis === 'y' ? 'pan' : 'finger') : s.mode;
+      out.axis = s.axis;
       return out;
     }
 
@@ -320,7 +334,7 @@ export function createGestureMachine() {
       return out;
     }
     s.hold = 0;
-    out.status = pose === 'index' ? 'rest' : pose === 'open' ? 'open' : pose === 'none' ? 'idle' : 'grab';
+    out.status = pose === 'fist' || pose === 'v' ? 'rest' : pose === 'open' ? 'open' : pose === 'none' ? 'idle' : 'grab';
     return out;
   }
 
