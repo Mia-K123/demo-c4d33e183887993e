@@ -28,6 +28,13 @@
     padding: 7px 14px; border-radius: 18px; background: var(--glass); border: 1px solid var(--line); font-size: 13px; line-height: 1.3; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
     max-width: calc(100vw - 24px); width: max-content; box-sizing: border-box; white-space: normal; overflow: hidden; }
   #gtxt { min-width: 0; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+  #gtxtWrap { display: flex; flex-direction: column; min-width: 0; }
+  #gpose { display: none; }
+  body.cam #gpose { font-size: 11px; opacity: .85; display: flex; align-items: center; gap: 4px; margin-top: 1px; white-space: nowrap; }
+  #gpose b { font-weight: 600; }
+  #gdot { width: 7px; height: 7px; border-radius: 50%; background: #7d8592; display: inline-block; flex: 0 0 auto; transition: opacity .08s; }
+  #gpose[data-seen="1"] #gdot { background: #5ee0a0; }
+  #gpose[data-blink="1"] #gdot { opacity: .45; }
   #gico { font-size: 18px; }
   #gicoWrap { position: relative; width: 28px; height: 28px; display: grid; place-items: center; flex: 0 0 auto; }
   #gRing { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; transform: translate(-50%, -50%) rotate(-90deg); pointer-events: none; }

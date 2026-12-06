@@ -1610,6 +1610,17 @@ const gesture = createGestureMachine();
 state.gestureMachine = gesture;
 state.classify = (lm) => classifyPose(lm).g;
 
+// 常駐小指示：目前認到的手勢＋每次偵測閃一下的點（真機除錯用）
+const POSE_NAME = { index: '一根手指', open: '張開', fist: '握拳', pinch: '捏合', v: 'V 字', none: '無' };
+let poseDotOn = false;
+function updatePoseInd(r) {
+  const el = $('#gpose'); if (!el) return;
+  const name = r?.status === 'far' ? '太遠' : (POSE_NAME[r?.raw] || '無');
+  const t = $('#gposeTxt'); if (t && t.textContent !== name) t.textContent = name;
+  poseDotOn = !poseDotOn;
+  el.dataset.seen = r && r.raw && r.raw !== 'none' ? '1' : '0';
+  el.dataset.blink = poseDotOn ? '1' : '0';
+}
 function updateChargeUI(r) {
   const el = $('#gesture');
   const fg = $('#gRingFg');
@@ -1973,14 +1984,20 @@ function detect(now) {
     state.tPanX = Math.max(-limX, Math.min(limX, state.tPanX + r.dPanX * state.viewW));
     state.tPanY = Math.max(-limY, Math.min(limY, state.tPanY - r.dPanY * state.viewH));
   }
-  // 張開手掌停住＝切換：展示模式切換展開／收合，組裝模式＝下一步
+  // 張手停住＝展開（已展開不動）、握拳停住＝收合（已收合不動）；組裝模式：張手＝下一步、握拳不做事
   if (state.appMode === 'assembly') {
-    if (r.triggered === 'toggle') assembly?.next();
-    if (r.chargeLabel) r.chargeLabel = '下一步';
+    if (r.triggered === 'explode') assembly?.next();
+    if (r.status === 'chargeFist') { r.status = 'fist'; r.charge = 0; r.chargeLabel = null; }
+    else if (r.chargeLabel) r.chargeLabel = '下一步';
   } else {
-    if (r.triggered === 'toggle') setTarget(state.target ? 0 : 1);
-    if (r.chargeLabel) r.chargeLabel = state.target ? '收合' : '展開';
+    if (r.triggered === 'explode' && !state.target) setTarget(1);
+    if (r.triggered === 'collapse' && state.target) setTarget(0);
+    // 已經是那個狀態：不顯示進度環
+    if ((r.status === 'chargeOpen' && state.target) || (r.status === 'chargeFist' && !state.target)) {
+      r.status = r.status === 'chargeOpen' ? 'open' : 'fist'; r.charge = 0; r.chargeLabel = null;
+    }
   }
+  updatePoseInd(r);
   updateChargeUI(r);
   setStatus(r.status);
   state.gLast = r;
@@ -2000,14 +2017,16 @@ function gestureLegend() {
     none: ['✋', '請把手放進畫面'],
     idle: ['✋', '沒有抓住：模型不動'],
     far: ['🔍', '手太遠或看不清楚，請靠近一點'],
-    open: ['🖐️', asm ? '張開手掌停住 0.1 秒：下一步' : (state.target ? '張開手掌停住 0.1 秒：收合' : '張開手掌停住 0.1 秒：展開')],
-    rest: ['✊', '休息中：模型不動'],
+    open: ['🖐️', asm ? '張開手掌停住 0.1 秒：下一步' : (state.target ? '已展開（握拳停住＝收合）' : '張開手掌停住 0.1 秒：展開')],
+    fist: ['✊', asm ? '握拳：組裝模式不做事' : (state.target ? '握拳停住 0.1 秒：收合' : '已收合（張開手掌停住＝展開）')],
+    rest: ['✌️', '休息中：模型不動'],
     grab: ['☝️', '抓住中…'],
     finger: ['☝️', asm ? '一根手指：左右移動＝旋轉' : '一根手指：左右＝旋轉、上下＝平移'],
     rotate: ['☝️', '左右移動：旋轉中（換手勢＝放開）'],
     pan: ['☝️', asm ? '組裝模式只能左右旋轉' : '上下移動：平移中（換手勢＝放開）'],
     zoom: ['🤏', '縮放中（張開手＝放開）'],
-    chargeOpen: ['🖐️', asm ? '停住…下一步' : (state.target ? '停住…收合' : '停住…展開')],
+    chargeOpen: ['🖐️', asm ? '停住…下一步' : '停住…展開'],
+    chargeFist: ['✊', '停住…收合'],
     nocam: ['👆', asm ? '觸控：拖曳旋轉、雙指縮放、左右滑切步驟' : '觸控模式：拖曳旋轉・雙指縮放・點兩下展開'],
   };
 }
