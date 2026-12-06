@@ -29,13 +29,18 @@ export const ZOOM_K = 1.2;
 export const ZOOM_DEADBAND = 0.06; // 捏合距離變化 < ±6% 不反應
 export const ZOOM_DB_C = 0.45;     // ±6% 以 (d + 0.45) 計：指尖幾乎相碰時距離小、雜訊相對大（實測靜止抖動最大偏差約 0.02 手掌，帶寬 0.03）
 // --- 停住切換 ---
-export const HOLD_MS = 600;
+// 張開手掌停住切換（展開／收合、組裝下一步）：
+// 用「原始分類」連續判成張開手掌（不等 200 ms 投票），中間有一幀不是就重來
+export const HOLD_MS = 100;        // 連續張開手掌 ≥ 0.1 秒
 export const HOLD_S = HOLD_MS / 1000;
-export const STILL_V = 0.25;       // 手掌速度 < 0.25 個手掌大小／秒才累積
-export const MOVE_V = 0.4;         // > 0.4 立刻歸零
+export const HOLD_FRAMES = 3;      // 且至少 3 幀（15 fps 時約 0.13 秒）
+export const STILL_V = 0.5;        // 手掌速度 < 0.5 個手掌大小／秒才算停住（超過就重來）
+export const PALM_VEL_MS = 100;    // 停住速度用最近 0.1 秒算
 export const VEL_WIN_MS = 300;
-export const COOLDOWN_MS = 1000;
+export const COOLDOWN_MS = 700;    // 切換後 0.7 秒冷卻；同一次停住只觸發一次，手掌離開才重新武裝
 export const COOLDOWN_S = COOLDOWN_MS / 1000;
+export const REARM_MS = 100;       // 手掌離開＝原始分類連續 0.1 秒不是張開手掌（或手離開畫面）
+// 握拳／V／捏合放開後也冷卻 0.7 秒：張手放開旋轉時不會順便切換
 // --- 可信度 ---
 export const MIN_HS = 0.06;        // 手掌大小 < 0.06（太遠）→ 只提示
 export const MIN_SCORE = 0.6;      // 左右手分數 < 0.6 → 只提示
@@ -129,12 +134,13 @@ export function createGestureMachine() {
     out: [],           // 抓住期間已輸出的動作 {t,dYaw,dPitch,dPanX,dPanY,zoom}
     pendYaw: 0, pendPitch: 0,
     ph: [],            // 手掌中心（濾波後）{t,x,y}，算速度
-    hold: 0, cooldownUntil: 0, latch: false,
+    rh: [],            // 手掌中心（未濾波）{t,x,y}，算「停住」速度
+    hold: 0, cooldownUntil: 0, latch: false, openSince: null, openFrames: 0, notOpenSince: null,
     prevNow: 0,
     lastAction: '',
   };
 
-  function resetFilters() { fx.reset(); fy.reset(); fd.reset(); s.ph = []; }
+  function resetFilters() { fx.reset(); fy.reset(); fd.reset(); s.ph = []; s.rh = []; }
 
   /** 放開：倒回最後 REWIND_MS 的動作，模型停在原地。 */
   function release(now, out) {
@@ -185,12 +191,11 @@ export function createGestureMachine() {
     const t = now / 1000;
     const dtHold = s.prevNow ? Math.min(250, Math.max(0, now - s.prevNow)) : 33;
     s.prevNow = now;
-    if (s.latch && s.pose !== 'open') s.latch = false;
 
     if (!landmarks) {
       release(now, out);
       resetFilters();
-      s.hist = []; s.pose = 'none'; s.raw = 'none'; s.hold = 0; s.latch = false;
+      s.hist = []; s.pose = 'none'; s.raw = 'none'; s.hold = 0; s.latch = false; s.openSince = null; s.openFrames = 0;
       out.pose = 'none'; out.raw = 'none'; out.status = 'none';
       return out;
     }
@@ -198,7 +203,7 @@ export function createGestureMachine() {
     if (hs < MIN_HS || (Number.isFinite(score) && score < MIN_SCORE)) {
       release(now, out);
       resetFilters();
-      s.hist = []; s.pose = 'none'; s.hold = 0;
+      s.hist = []; s.pose = 'none'; s.hold = 0; s.openSince = null; s.openFrames = 0;
       out.status = 'far';
       return out;
     }
@@ -207,6 +212,9 @@ export function createGestureMachine() {
     s.raw = cls.g;
     out.raw = cls.g; out.pinchD = cls.pinchD; out.nExt = cls.nExt; out.nCurled = cls.nCurled;
     const pose = vote(now, cls.g);
+    if (cls.g === 'open') s.notOpenSince = null;
+    else if (s.notOpenSince == null) s.notOpenSince = now;
+    if (s.latch && s.notOpenSince != null && now - s.notOpenSince >= REARM_MS) s.latch = false;
     out.pose = pose;
 
     let pc = palmCenter(landmarks);
@@ -218,8 +226,20 @@ export function createGestureMachine() {
     const h0 = s.ph[0];
     const speed = Math.hypot(p.x - h0.x, p.y - h0.y) / Math.max(0.033, (now - h0.t) / 1000) / hs;
     out.speed = speed;
+    // 停住判斷：用「未濾波」手掌中心、最近 0.1 秒的速度（濾波會讓剛開始移動時速度偏低）；
+    // 第一幀先算停住；第二幀起用真實速度，移動中的手第二幀就會重來
+    s.rh.push({ t: now, x: pc.x, y: pc.y });
+    while (s.rh.length > 2 && now - s.rh[1].t >= PALM_VEL_MS) s.rh.shift();
+    const hv = s.rh[0];
+    const palmV = s.rh.length < 2 ? 0 : Math.hypot(pc.x - hv.x, pc.y - hv.y) / Math.max(0.02, (now - hv.t) / 1000) / hs;
+    out.palmV = palmV;
+    // 原始分類連續張開手掌＋停住才累積；任何一幀不符就重來
+    if (cls.g === 'open' && palmV < STILL_V) {
+      if (s.openSince == null) { s.openSince = now; s.openFrames = 0; }
+      s.openFrames += 1;
+    } else { s.openSince = null; s.openFrames = 0; }
 
-    if (ignore) { release(now, out); s.hold = 0; out.status = pose === 'none' ? 'none' : pose; return out; }
+    if (ignore) { release(now, out); s.hold = 0; s.openSince = null; s.openFrames = 0; out.status = pose === 'none' ? 'none' : pose; return out; }
 
     // --- 放開條件（遲滯：混雜姿勢 none 不放開）---
     if (s.mode) {
@@ -230,7 +250,7 @@ export function createGestureMachine() {
         drop = pose === 'open' || pose === 'v' || pose === 'fist'
           || (pd > PINCH_EXIT && cls.nExt >= 3);
       }
-      if (drop) release(now, out);
+      if (drop) { release(now, out); s.cooldownUntil = Math.max(s.cooldownUntil, now + COOLDOWN_MS); s.openSince = null; s.openFrames = 0; }
     }
 
     // --- 抓住 ---
@@ -239,7 +259,7 @@ export function createGestureMachine() {
     }
 
     if (s.mode) {
-      s.hold = 0;
+      s.hold = 0; s.openSince = null; s.openFrames = 0;
       if (!s.anchored) { s.pdSum += pd; s.pdN += 1; }
       const anchoredNow = !s.anchored && now - s.grabAt >= ANCHOR_MS;
       if (anchoredNow) {
@@ -282,21 +302,19 @@ export function createGestureMachine() {
       return out;
     }
 
-    // --- 張開手掌停住 → 切換展開／收合 ---
+    // --- 張開手掌停住 0.1 秒 → 切換展開／收合 ---
     const cooling = now < s.cooldownUntil;
-    if (pose === 'open' && !cooling && !s.latch) {
-      if (speed > MOVE_V) s.hold = 0;
-      else if (speed < STILL_V) s.hold += dtHold;
+    if (cls.g === 'open' && !cooling && !s.latch && s.openSince != null) {
+      s.hold = now - s.openSince;
       out.hold = s.hold;
-      if (s.hold > 0) {
-        out.charge = Math.min(1, s.hold / HOLD_MS);
-        out.chargeLabel = '切換';
-        out.status = 'chargeOpen';
-      } else out.status = 'open';
-      if (s.hold >= HOLD_MS) {
+      out.charge = Math.min(1, s.hold / HOLD_MS);
+      out.chargeLabel = '切換';
+      out.status = 'chargeOpen';
+      if (s.hold >= HOLD_MS - 1 && s.openFrames >= HOLD_FRAMES) { // -1 ms：30 fps 三個間隔＝99.99 ms
         out.triggered = 'toggle';
         s.lastAction = 'toggle'; out.lastAction = 'toggle';
         s.hold = 0; s.latch = true; s.cooldownUntil = now + COOLDOWN_MS;
+        s.openSince = null; s.openFrames = 0;
         out.charge = 0; out.chargeLabel = null; out.status = 'open';
       }
       return out;

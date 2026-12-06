@@ -1,4 +1,5 @@
 import { classifyPose, createGestureMachine, applyMirrorX, palmCenter, handSize, HOLD_MS, COOLDOWN_MS, ROT_PER_W } from './gestures.mjs';
+const firstToggle = (r) => r.events[0]?.t;
 
 function pt(x, y) { return { x, y, z: 0 }; }
 
@@ -179,20 +180,50 @@ for (const pose of ['open', 'fist', 'v', 'index', 'pinch', 'half']) {
   check('v-left-pans-left', l.panX < -0.2, `畫面左 panX=${f3(l.panX)}`);
 }
 
-// ==== 🖐 張開手掌：只做停住切換 ====
+// ==== 🖐 張開手掌：停住 0.1 秒切換（只做這件事）====
 {
   const r = run([still('open', 4000)]);
   const t = r.events.map((e) => e.t);
-  check('palm-hold-toggles-once', r.events.length === 1 && t[0] >= HOLD_MS / 1000 && t[0] < 1.0, `4 秒只觸發 1 次，t=${t[0]?.toFixed(2)}s`);
+  check('palm-hold-toggles-once', r.events.length === 1 && t[0] >= 0.13 && t[0] <= 0.14, `4 秒只觸發 1 次，t=${t[0]?.toFixed(3)}s`);
+  const jt = run([still('open', 4000, { jitter: 0.003 })]);
+  check('palm-hold-jitter-once', jt.events.length === 1 && jt.events[0].t <= 0.2, `抖動 ±0.003：${jt.events.length} 次，t=${jt.events[0]?.t.toFixed(3)}s`);
   const mv = run([move('open', 3000, 0.2, 0.8), move('open', 3000, 0.8, 0.2)]);
-  check('palm-move-no-toggle-no-motion', !mv.events.length && Math.abs(mv.yaw) + Math.abs(mv.panX) < 1e-9 && mv.zoom === 1, `maxCharge=${mv.maxCharge.toFixed(2)}`);
+  check('palm-move-no-toggle-no-motion', !mv.events.length && Math.abs(mv.yaw) + Math.abs(mv.panX) < 1e-9 && mv.zoom === 1, `移動 6 秒：觸發 ${mv.events.length} 次`);
   const ms = run([move('open', 1000, 0.3, 0.6), still('open', 1500, { x: 0.6 })]);
-  check('palm-move-then-hold', ms.events.length === 1 && ms.events[0].t >= 1.0 + HOLD_MS / 1000, `停下 1.00s → 觸發 ${ms.events[0]?.t.toFixed(2)}s`);
+  check('palm-move-then-hold', ms.events.length === 1 && ms.events[0].t >= 1.0 + HOLD_MS / 1000 && ms.events[0].t <= 1.35, `停下 1.00s → 觸發 ${ms.events[0]?.t.toFixed(3)}s`);
+  // 展開→收合：手掌離開再回來就再觸發（同一手勢）
   const re = run([still('open', 900), still('fist', 1200), still('open', 1200)]);
   const g = re.events.length === 2 ? re.events[1].t - re.events[0].t : 0;
-  check('palm-retrigger-after-pose-change', re.events.length === 2 && g * 1000 >= COOLDOWN_MS, `兩次間隔 ${g.toFixed(2)}s`);
-  const quick = run([still('open', 800), still('index', 150), still('open', 500)]);
-  check('palm-cooldown', quick.events.length === 1, `冷卻內不再觸發（${quick.events.length} 次）`);
+  check('palm-retrigger-after-leave', re.events.length === 2, `兩次：${re.events.map((e) => e.t.toFixed(2)).join('s, ')}s`);
+  const back = run([still('open', 500), { lost: true, frames: 6 }, still('open', 500)]);
+  check('palm-explode-then-collapse-quick', back.events.length === 2, `手放下 0.2 秒再張開：${back.events.map((e) => e.t.toFixed(2)).join('s, ')}s`);
+  // 冷卻 0.7 秒：離開 0.15 秒馬上回來不觸發第二次
+  const quick = run([still('open', 300), still('index', 150), still('open', 300)]);
+  check('palm-cooldown', quick.events.length === 1, `冷卻 ${COOLDOWN_MS} ms 內不再觸發（${quick.events.length} 次）`);
+  // 單幀誤判不算手掌離開：一直張著手 4 秒只觸發 1 次
+  const gl = run([still('open', 1000), still('half', 0, { frames: 1 }), still('open', 1500), still('half', 0, { frames: 2 }), still('open', 1500)]);
+  check('palm-glitch-no-rearm', gl.events.length === 1, `張著手中途 1～2 幀誤判：${gl.events.length} 次`);
+}
+// ==== 經過張開手掌去握拳／V／捏合：不切換（以及實際門檻）====
+{
+  // 真實轉換：手從休息（食指）張開再握拳，張開手掌只出現 1～2 幀（33～66 ms）
+  const rows = [];
+  for (const target of ['fist', 'v', 'pinch']) {
+    for (const openMs of [33, 67, 100, 133]) {
+      const r = run([still('index', 600), still('open', openMs), still(target, 1200, target === 'pinch' ? { gap: 0.1 } : {})]);
+      rows.push({ target, openMs, n: r.events.length });
+    }
+    const pass = rows.filter((x) => x.target === target && x.openMs <= 67).every((x) => x.n === 0);
+    check(`palm-pass-to-${target}-no-toggle`, pass, rows.filter((x) => x.target === target).map((x) => `張開 ${x.openMs}ms→${x.n}`).join(' '));
+  }
+  // 握拳旋轉後張手放開：放開後冷卻 0.7 秒，張手停住不會順便切換；冷卻過後才可切換
+  const rel = run([still('fist', 400, { x: 0.35 }), move('fist', 600, 0.35, 0.6), still('open', 600, { x: 0.6 })]);
+  check('release-open-no-toggle', rel.events.length === 0, `放開後張手 0.6 秒：觸發 ${rel.events.length} 次`);
+  const rel2 = run([still('fist', 400, { x: 0.35 }), move('fist', 600, 0.35, 0.6), still('open', 1500, { x: 0.6 })]);
+  check('release-open-then-hold-toggles', rel2.events.length === 1, `放開後張手 1.5 秒：觸發 ${rel2.events.length} 次 t=${rel2.events[0]?.t.toFixed(2)}s`);
+  // 張開手掌移動中握拳：移動中不累積
+  const mvf = run([move('open', 400, 0.3, 0.6), move('fist', 600, 0.6, 0.4)]);
+  check('moving-palm-to-fist-no-toggle', mvf.events.length === 0, `觸發 ${mvf.events.length} 次`);
 }
 
 // ==== ☝️ 休息、其他 ====
@@ -211,7 +242,7 @@ for (const pose of ['open', 'fist', 'v', 'index', 'pinch', 'half']) {
   const r = run([still('fist', 400, { x: 0.35 }), move('fist', 800, 0.35, 0.65)], { fps: 15 });
   check('slow-device-rotate', r.yaw < -0.5, `15fps yaw=${f3(r.yaw)}`);
   const p = run([still('open', 2000)], { fps: 15 });
-  check('slow-device-palm-hold', p.events.length === 1 && p.events[0].t < 1.0, `15fps 觸發 ${p.events[0]?.t.toFixed(2)}s`);
+  check('slow-device-palm-hold', p.events.length === 1 && p.events[0].t <= 0.25, `15fps 觸發 ${p.events[0]?.t.toFixed(3)}s（要 3 幀）`);
 }
 
 const failed = results.filter((r) => !r.ok);

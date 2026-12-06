@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b0f16">
 <link rel="icon" href="data:,">
 <title>2U 伺服器 · 手勢 3D 展示</title>
-<link rel="stylesheet" href="./styles.a9d8833c.css">
+<link rel="stylesheet" href="./styles.10a7e1c8.css">
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
@@ -63,8 +63,8 @@
     <tr><td>✊</td><td><b>握拳後移動</b>：抓住模型旋轉（手往左＝往左轉，上下＝傾斜）；張開手＝放開</td></tr>
     <tr><td>🤏</td><td><b>拇指＋食指先捏住，再張開／靠近</b>：縮放（只有這個會縮放）</td></tr>
     <tr class="legend-demo"><td>✌️</td><td><b>V 字（食指＋中指）移動</b>：平移模型</td></tr>
-    <tr class="legend-demo"><td>🖐️</td><td><b>張開手掌停住 0.6 秒</b>（看進度環）：切換展開／收合</td></tr>
-    <tr class="legend-asm" hidden><td>🖐️</td><td><b>張開手掌停住 0.6 秒</b>：下一步（上一步請按「上一步」）</td></tr>
+    <tr class="legend-demo"><td>🖐️</td><td><b>張開手掌停住 0.1 秒</b>（停穩就切換）：切換展開／收合</td></tr>
+    <tr class="legend-asm" hidden><td>🖐️</td><td><b>張開手掌停住 0.1 秒</b>：下一步（上一步請按「上一步」）</td></tr>
     <tr><td>☝️</td><td><b>只伸食指／沒有抓住</b>：休息，模型不動</td></tr>
     <tr><td>👆</td><td><b>沒有相機時</b>：單指拖曳旋轉、雙指縮放、點兩下展開／收合</td></tr>
   </table>
@@ -78,7 +78,7 @@
   <div class="card">
     <div style="font-size:40px">🖐️</div>
     <h2>用手勢拆解伺服器</h2>
-    <p>握拳移動＝旋轉（手往左＝往左轉），捏住再張開＝縮放，V 字移動＝平移，張開手掌停住 0.6 秒＝展開／收合；沒有抓住時模型不動。手機預設會開雙鏡頭（前置控制、後置當背景）。</p>
+    <p>握拳移動＝旋轉（手往左＝往左轉），捏住再張開＝縮放，V 字移動＝平移，張開手掌停住 0.1 秒＝展開／收合；沒有抓住時模型不動。手機預設會開雙鏡頭（前置控制、後置當背景）。</p>
     <button id="startCam" class="btn primary">開啟相機，用手勢玩</button>
     <button id="startDual" class="btn">雙鏡頭：前控制、後背景</button>
     <button id="startTouch" class="btn">不用相機，用手指操作</button>
@@ -225,6 +225,6 @@
   </div>
 </div>
 
-<script type="module" src="./app.a9d8833c.js" data-asset="app"></script>
+<script type="module" src="./app.10a7e1c8.js" data-asset="app"></script>
 </body>
 </html>
