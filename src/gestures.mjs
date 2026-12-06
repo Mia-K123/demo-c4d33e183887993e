@@ -1,5 +1,5 @@
 /**
- * 手勢：張開手掌左右／上下移動＝旋轉模型（和只伸食指一樣）；握拳移動＝移動模型；
+ * 手勢：握拳左右／上下移動＝旋轉模型（和只伸食指一樣）；張開手掌移動＝移動模型；
  * 張開手掌「停住」約 0.5 秒＝展開；握拳停住＝收合；捏合＝縮放。
  * 展開／收合要手停住才會累積，一移動就取消，避免和旋轉／移動衝突。
  * 座標都先換成「使用者在鏡像預覽裡看到的方向」：手往畫面左移＝模型往左轉。
@@ -123,7 +123,7 @@ export function createGestureMachine() {
     nExt: 0,
     nCurled: 0,
     pinchD: 0,
-    yawKick: 0,      // 張開手掌剛開始移動時，把錨點到現在的位移一次補成旋轉
+    yawKick: 0,      // 握拳剛開始移動時，把錨點到現在的位移一次補成旋轉
     pitchKick: 0,
     fastRaw: null,
     fastN: 0,
@@ -336,16 +336,16 @@ export function createGestureMachine() {
           s.moving = true;
           s.stillFor = 0;
           s.latch = null; // 移動過再停住＝新的意圖，可再觸發
-          // 已累積的位移一次補上：張開手掌＝旋轉，握拳＝移動模型
+          // 已累積的位移一次補上：握拳＝旋轉，張開手掌＝移動模型
           const ox = s.sm.x - s.anchor.x, oy = s.sm.y - s.anchor.y;
-          if (want === 'open') { s.yawKick += ox * YAW_GAIN; s.pitchKick += oy * PITCH_GAIN; }
+          if (want === 'fist') { s.yawKick += ox * YAW_GAIN; s.pitchKick += oy * PITCH_GAIN; }
           else { out.dPanX = ox; out.dPanY = oy; }
         }
       } else {
         const dx = prevSm ? s.sm.x - prevSm.x : 0, dy = prevSm ? s.sm.y - prevSm.y : 0;
         const lx = Math.abs(dx) > PAN_DEADZONE ? dx : 0, ly = Math.abs(dy) > PAN_DEADZONE ? dy : 0;
-        if (want === 'open') {
-          // 張開手掌移動＝旋轉：和只伸食指同一套增益與慣性
+        if (want === 'fist') {
+          // 握拳移動＝旋轉：和只伸食指同一套增益與慣性
           s.indexLive = true;
           s.targetVelX = (lx / dt) * YAW_GAIN;
           s.targetVelY = (ly / dt) * PITCH_GAIN;
@@ -391,7 +391,7 @@ export function createGestureMachine() {
         out.lastAction = s.lastAction;
       }
     } else if (s.moving) {
-      out.status = want === 'open' ? 'rotate' : 'pan';
+      out.status = want === 'fist' ? 'rotate' : 'pan';
     } else {
       out.status = pose === 'none' ? 'none' : pose;
     }

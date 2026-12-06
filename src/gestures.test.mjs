@@ -177,11 +177,11 @@ const fail = (n, m) => { results.push({ n, ok: false, m }); console.error('FAIL'
   else pass('index-rotates', `yaw=${r.yaw.toFixed(3)}`);
 }
 
-// 張開／握拳移動時也可以觸發（不再用速度門檻），但只伸食指才旋轉
+// 握拳停住（沒移動）不會旋轉
 {
   const r = run([{ pose: 'fist', x: 0.5, y: 0.7, frames: 20 }]);
-  if (Math.abs(r.yaw) > 0.05) fail('fist-does-not-rotate', `yaw=${r.yaw}`);
-  else pass('fist-does-not-rotate', `yaw=${r.yaw.toFixed(4)}`);
+  if (Math.abs(r.yaw) > 0.05) fail('still-fist-does-not-rotate', `yaw=${r.yaw}`);
+  else pass('still-fist-does-not-rotate', `yaw=${r.yaw.toFixed(4)}`);
 }
 
 // --- pinch zoom, not collapse ---
@@ -265,7 +265,7 @@ const fail = (n, m) => { results.push({ n, ok: false, m }); console.error('FAIL'
 
 // ==== 移動與展開不衝突 ====
 const tsec = (e) => ((e.now - 1000) / 1000).toFixed(2);
-// (a) 張開手掌一直移動：模型跟著轉，絕不展開、也不平移
+// (a) 張開手掌一直移動：模型跟著移動，絕不展開、也不旋轉
 {
   const r = run([
     { pose: 'open', x: (i, n) => 0.25 + 0.5 * (i / n), y: (i, n) => 0.7 - 0.1 * Math.sin(i / 6), frames: 60 },
@@ -275,33 +275,39 @@ const tsec = (e) => ((e.now - 1000) / 1000).toFixed(2);
   if (exp.length) fail('moving-palm-never-explodes', JSON.stringify(r.events));
   else pass('moving-palm-never-explodes', `maxCharge=${r.maxCharge.toFixed(2)}`);
   const first = run([{ pose: 'open', x: (i, n) => 0.25 + 0.5 * (i / n), y: 0.7, frames: 60 }]);
-  if (!(first.yaw > 1)) fail('moving-palm-rotates', `yaw=${first.yaw.toFixed(3)}`);
-  else pass('moving-palm-rotates', `yaw=${first.yaw.toFixed(3)} rad（手移 0.50）`);
-  if (Math.hypot(first.panX, first.panY) > 1e-6) fail('moving-palm-no-pan', `pan=${first.panX},${first.panY}`);
-  else pass('moving-palm-no-pan');
-  if (!r.statuses.includes('rotate')) fail('moving-palm-status-rotate', r.statuses.slice(0, 20).join(','));
-  else pass('moving-palm-status-rotate');
+  if (!(first.panX > 0.35)) fail('moving-palm-pans', `panX=${first.panX.toFixed(3)}`);
+  else pass('moving-palm-pans', `panX=${first.panX.toFixed(3)}（手移 0.50）`);
+  if (Math.abs(first.yaw) > 0.05) fail('moving-palm-no-rotate', `yaw=${first.yaw}`);
+  else pass('moving-palm-no-rotate', `yaw=${first.yaw.toFixed(4)}`);
+  if (!r.statuses.includes('pan')) fail('moving-palm-status-pan', r.statuses.slice(0, 20).join(','));
+  else pass('moving-palm-status-pan');
 }
 // 方向：以使用者在鏡像預覽看到的方向為準。手往畫面左＝yaw 變小（模型往左轉），往右＝變大。
 {
   const L = (pose, mirrored, x0, x1, y0 = 0.7, y1 = 0.7) =>
     run([{ pose, x: x0, y: y0, frames: 6 }, { pose, x: (i, n) => x0 + (x1 - x0) * (i / n), y: (i, n) => y0 + (y1 - y0) * (i / n), frames: 30 }], { mirrored });
   // 前鏡頭（鏡像）：使用者手往畫面左＝原始影像 x 變大
-  const fl = L('open', true, 0.3, 0.7), fr = L('open', true, 0.7, 0.3);
-  if (!(fl.yaw < -0.5 && fr.yaw > 0.5)) fail('palm-dir-front', `左 yaw=${fl.yaw.toFixed(2)} 右 yaw=${fr.yaw.toFixed(2)}`);
-  else pass('palm-dir-front', `畫面左 yaw=${fl.yaw.toFixed(2)}、畫面右 yaw=${fr.yaw.toFixed(2)}`);
+  const fl = L('fist', true, 0.3, 0.7), fr = L('fist', true, 0.7, 0.3);
+  if (!(fl.yaw < -0.5 && fr.yaw > 0.5)) fail('fist-dir-front', `左 yaw=${fl.yaw.toFixed(2)} 右 yaw=${fr.yaw.toFixed(2)}`);
+  else pass('fist-dir-front', `畫面左 yaw=${fl.yaw.toFixed(2)}、畫面右 yaw=${fr.yaw.toFixed(2)}`);
+  if (fl.events.length || fr.events.length || Math.hypot(fl.panX, fr.panX) > 1e-6) fail('fist-rotate-only', JSON.stringify([fl.events, fr.events, fl.panX, fr.panX]));
+  else pass('fist-rotate-only', '握拳移動：不收合、不平移');
   // 後鏡頭（不鏡像）：手往畫面左＝原始 x 變小
-  const rl = L('open', false, 0.7, 0.3);
-  if (!(rl.yaw < -0.5)) fail('palm-dir-rear', `yaw=${rl.yaw.toFixed(2)}`);
-  else pass('palm-dir-rear', `畫面左 yaw=${rl.yaw.toFixed(2)}`);
+  const rl = L('fist', false, 0.7, 0.3), rr = L('fist', false, 0.3, 0.7);
+  if (!(rl.yaw < -0.5 && rr.yaw > 0.5)) fail('fist-dir-rear', `左 yaw=${rl.yaw.toFixed(2)} 右 yaw=${rr.yaw.toFixed(2)}`);
+  else pass('fist-dir-rear', `畫面左 yaw=${rl.yaw.toFixed(2)}、畫面右 yaw=${rr.yaw.toFixed(2)}`);
+  // 手掌移動同方向：平移、不旋轉
+  const pl = L('open', true, 0.3, 0.7);
+  if (!(pl.panX < -0.2) || Math.abs(pl.yaw) > 0.05) fail('palm-dir-slides', `panX=${pl.panX.toFixed(2)} yaw=${pl.yaw.toFixed(3)}`);
+  else pass('palm-dir-slides', `手掌畫面左 panX=${pl.panX.toFixed(2)}、yaw=${pl.yaw.toFixed(3)}`);
   // 食指旋轉方向一致
   const il = L('index', true, 0.3, 0.7);
   if (!(il.yaw < -0.5)) fail('index-dir-front', `yaw=${il.yaw.toFixed(2)}`);
   else pass('index-dir-front', `食指畫面左 yaw=${il.yaw.toFixed(2)}`);
   // 上下：和食指、觸控一致（手往上＝pitch 變小）
-  const pu = L('open', true, 0.5, 0.5, 0.75, 0.35), iu = L('index', true, 0.5, 0.5, 0.75, 0.35);
-  if (!(pu.pitch < -0.3 && iu.pitch < -0.3)) fail('vertical-consistent', `手掌 ${pu.pitch.toFixed(2)} 食指 ${iu.pitch.toFixed(2)}`);
-  else pass('vertical-consistent', `手往上：手掌 pitch=${pu.pitch.toFixed(2)}、食指 pitch=${iu.pitch.toFixed(2)}`);
+  const pu = L('fist', true, 0.5, 0.5, 0.75, 0.35), iu = L('index', true, 0.5, 0.5, 0.75, 0.35);
+  if (!(pu.pitch < -0.3 && iu.pitch < -0.3)) fail('vertical-consistent', `握拳 ${pu.pitch.toFixed(2)} 食指 ${iu.pitch.toFixed(2)}`);
+  else pass('vertical-consistent', `手往上：握拳 pitch=${pu.pitch.toFixed(2)}、食指 pitch=${iu.pitch.toFixed(2)}`);
   if (Math.abs(pu.yaw) > 0.1) fail('vertical-no-yaw', `yaw=${pu.yaw.toFixed(3)}`);
   else pass('vertical-no-yaw');
 }
@@ -309,7 +315,7 @@ const tsec = (e) => ((e.now - 1000) / 1000).toFixed(2);
 {
   const r = run([{ pose: 'open', x: (i, n) => 0.3 + 0.4 * (i / n), y: 0.7, frames: 120 }]);
   if (r.events.length) fail('slow-move-no-explode', JSON.stringify(r.events));
-  else pass('slow-move-no-explode', `yaw=${r.yaw.toFixed(3)}`);
+  else pass('slow-move-no-explode', `panX=${r.panX.toFixed(3)}`);
 }
 // (b) 手停住：約 HOLD_S 後展開，且停住時模型不動
 {
@@ -345,15 +351,41 @@ const tsec = (e) => ((e.now - 1000) / 1000).toFixed(2);
   else if (!(half > 0.3 && half < 1)) fail('move-cancels-dwell-charge', `maxCharge=${half}`);
   else pass('move-cancels-dwell', `累積到 ${(half * 100).toFixed(0)}% 後移動 → 取消`);
 }
-// 握拳移動＝移動模型，不收合、不旋轉
+// 握拳移動＝旋轉，不收合、不平移（來回移動、慢慢移也一樣）
 {
-  const r = run([{ pose: 'fist', x: (i, n) => 0.25 + 0.5 * (i / n), y: 0.7, frames: 60 }]);
+  const r = run([
+    { pose: 'fist', x: (i, n) => 0.25 + 0.5 * (i / n), y: 0.7, frames: 60 },
+    { pose: 'fist', x: (i, n) => 0.75 - 0.5 * (i / n), y: 0.7, frames: 60 },
+    { pose: 'fist', x: (i, n) => 0.3 + 0.4 * (i / n), y: 0.7, frames: 120 },
+  ]);
   if (r.events.length) fail('moving-fist-no-collapse', JSON.stringify(r.events));
-  else if (!(r.panX > 0.35)) fail('moving-fist-pans', `panX=${r.panX.toFixed(3)}`);
-  else if (Math.abs(r.yaw) > 0.05) fail('moving-fist-no-rotate', `yaw=${r.yaw}`);
-  else pass('moving-fist-pans', `panX=${r.panX.toFixed(3)}（手移 0.50），不收合、不旋轉`);
-  if (!r.statuses.includes('pan')) fail('moving-fist-status-pan', r.statuses.slice(0, 20).join(','));
-  else pass('moving-fist-status-pan');
+  else pass('moving-fist-no-collapse', `maxCharge=${r.maxCharge.toFixed(2)}`);
+  const f = run([{ pose: 'fist', x: (i, n) => 0.25 + 0.5 * (i / n), y: 0.7, frames: 60 }]);
+  if (!(f.yaw > 1) || Math.abs(f.panX) > 1e-6) fail('moving-fist-rotates', `yaw=${f.yaw.toFixed(3)} panX=${f.panX}`);
+  else pass('moving-fist-rotates', `yaw=${f.yaw.toFixed(3)} rad（手移 0.50），panX=0`);
+  if (!r.statuses.includes('rotate')) fail('moving-fist-status-rotate', r.statuses.slice(0, 20).join(','));
+  else pass('moving-fist-status-rotate');
+}
+// 握拳開始移動要跟手：移動後 0.25 秒內已轉超過 0.15 rad（含錨點位移補償）
+{
+  const r = run([
+    { pose: 'fist', x: 0.4, y: 0.7, frames: 8 },
+    { pose: 'fist', x: (i, n) => 0.4 + 0.25 * (i / n), y: 0.7, frames: 8 },
+  ]);
+  if (!(r.yaw > 0.15)) fail('fist-rotate-responsive', `0.27s 後 yaw=${r.yaw.toFixed(3)}`);
+  else pass('fist-rotate-responsive', `開始移動 0.27 秒 yaw=${r.yaw.toFixed(3)}`);
+}
+// 握拳旋轉後停住：之後仍可收合
+{
+  const r = run([
+    { pose: 'open', x: 0.5, y: 0.7, frames: 25 },
+    { pose: 'fist', x: 0.5, y: 0.7, frames: 8 },
+    { pose: 'fist', x: (i, n) => 0.5 + 0.3 * (i / n), y: 0.7, frames: 20 },
+    { pose: 'fist', x: 0.8, y: 0.7, frames: 45 },
+  ]);
+  const t = r.events.map((e) => e.type).join();
+  if (t !== 'explode,collapse') fail('fist-rotate-then-hold-collapses', t);
+  else pass('fist-rotate-then-hold-collapses', `收合 t=${tsec(r.events[1])}s`);
 }
 // (d) 冷卻＋需先換姿勢：一直張開不會重複觸發；張開→握拳不會來回亂跳
 {
